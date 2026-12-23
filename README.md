@@ -90,8 +90,8 @@ NPC wearing the kit's own body, rigged onto the citizen skeleton (`Mounts/Bf4/Ci
 
 ## Known limitations
 
-- **Maps** - terrain isn't blended by its layer masks, Enlighten's baked lighting isn't read, and vehicles can't be driven.
-  Battlefront II's campaign isn't loaded.
+- **Maps** - Enlighten's baked lighting isn't read, and vehicles can't be driven. Battlefront II's terrain isn't blended by its
+  layer masks, and its campaign isn't loaded.
 - **NPCs** - Battlefield 4 only.
 - **Materials** - ones whose textures the game's data doesn't give are matched by name, and can pick the wrong texture.
 - **Anims** - of the games' third person body animation only Battlefront II's combat rolls are used.

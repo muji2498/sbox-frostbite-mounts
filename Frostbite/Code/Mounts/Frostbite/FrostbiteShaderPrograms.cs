@@ -39,23 +39,26 @@ public sealed class FrostbiteShaderPrograms : Component
 		public Material Material;
 		public string Shader;
 		// Its key (one translation a key) and what translates it, read off the main thread.
-		public Func<(object Key, Func<GBufferProgram> Translate)> Prepare;
+		public Func<(object Key, Func<IPixelProgram> Translate)> Prepare;
+		// Gives the material what a program that isn't a surface's own shader reads, its textures in the program's order.
+		public Action<Material, Texture[]> Bind;
 		// Its translation, kept so a run that starts over needn't read the game for it.
-		public GBufferProgram Program;
+		public IPixelProgram Program;
 	}
 
 	static readonly ConcurrentDictionary<string, ConcurrentQueue<Entry>> Pending = new();
-	static readonly ConcurrentDictionary<object, GBufferProgram> Translated = new();
+	static readonly ConcurrentDictionary<object, IPixelProgram> Translated = new();
 	static readonly ConcurrentDictionary<object, bool> Failed = new();
 	// The copies that hold programs already compiled, and each one's place in its copy, by the source they were copied from.
 	static readonly ConcurrentDictionary<(string Source, string Body), (Shader Shader, int Id)> Compiled = new();
 
 	/// <summary>
 	/// Lists a material to run its own shader once compiled. <paramref name="prepare"/> gives what its translation is
-	/// shared by and what translates it, which runs once a key.
+	/// shared by and what translates it, which runs once a key; one without a key is the material's alone.
+	/// <paramref name="bind"/> gives the material what the program reads, its textures in order, for one that isn't a <see cref="GBufferProgram"/>.
 	/// </summary>
-	internal static void Add( string mount, Material material, string shader, Func<(object Key, Func<GBufferProgram> Translate)> prepare ) =>
-		Pending.GetOrAdd( mount, _ => new() ).Enqueue( new Entry { Material = material, Shader = shader, Prepare = prepare } );
+	internal static void Add( string mount, Material material, string shader, Func<(object Key, Func<IPixelProgram> Translate)> prepare, Action<Material, Texture[]> bind = null ) =>
+		Pending.GetOrAdd( mount, _ => new() ).Enqueue( new Entry { Material = material, Shader = shader, Prepare = prepare, Bind = bind } );
 
 	/// <summary>Drops what's listed and translated for a mount that's going away or reading its game afresh.</summary>
 	internal static void Release( string mount )
@@ -146,12 +149,12 @@ public sealed class FrostbiteShaderPrograms : Component
 						if ( entry.Program is null )
 						{
 							var (key, translate) = entry.Prepare();
-							if ( !Translated.ContainsKey( key ) && !Failed.ContainsKey( key ) )
+							if ( key is not null && !Translated.ContainsKey( key ) && !Failed.ContainsKey( key ) )
 							{
 								if ( translate() is { } program ) Translated[key] = program;
 								else Failed[key] = true;
 							}
-							entry.Program = Translated.GetValueOrDefault( key );
+							entry.Program = key is null ? translate() : Translated.GetValueOrDefault( key );
 						}
 					}
 					catch ( Exception e ) { Log.Trace( $"{Mount}: shader translation threw {e.Message}" ); }
@@ -184,8 +187,9 @@ public sealed class FrostbiteShaderPrograms : Component
 			await Move( ready.Select( f => (f.Value, Compiled[(sources[f.Key.Shader], f.Key.Body)]) ).ToList() );
 			if ( !IsValid ) return;
 
-			var bundles = functions.GroupBy( f => f.Key.Shader )
-				.SelectMany( g => Bundles( g.OrderBy( f => Hash( f.Key.Body ) ) ).Select( chunk => (Shader: g.Key, Programs: chunk) ) ).ToList();
+			// A program that isn't a surface's own shader has a copy to itself, ahead of the rest: every material of a copy pays for its longest.
+			var bundles = functions.GroupBy( f => (f.Key.Shader, Alone: f.Value[0].Bind is null ? null : f.Key.Body) ).OrderBy( g => g.Key.Alone is null )
+				.SelectMany( g => Bundles( g.OrderBy( f => Hash( f.Key.Body ) ) ).Select( chunk => (g.Key.Shader, Programs: chunk) ) ).ToList();
 
 			for ( int b = 0; b < bundles.Count; b++ )
 			{
@@ -246,7 +250,7 @@ public sealed class FrostbiteShaderPrograms : Component
 		if ( drawn.Count == 0 || await LoadTextures( drawn.SelectMany( d => d.Entry.Program.Textures ) ) is not { } textures ) return;
 		var moved = new HashSet<Material>();
 		foreach ( var (entry, to) in drawn )
-			if ( Apply( entry, entry.Program, textures, to.Shader, to.Id ) ) moved.Add( entry.Material );
+			if ( Apply( entry, textures, to.Shader, to.Id ) ) moved.Add( entry.Material );
 		Redraw( moved );
 	}
 
@@ -276,9 +280,16 @@ public sealed class FrostbiteShaderPrograms : Component
 		return loaded;
 	}
 
-	bool Apply( Entry entry, GBufferProgram program, Dictionary<string, Texture> textures, Shader shader, int id )
+	bool Apply( Entry entry, Dictionary<string, Texture> textures, Shader shader, int id )
 	{
-		if ( entry.Material is not { IsValid: true } material || program.Textures.Any( t => textures[t] is null ) ) return false;
+		if ( entry.Material is not { IsValid: true } material || entry.Program.Textures.Any( t => textures[t] is null ) ) return false;
+		if ( entry.Program is not GBufferProgram program )
+		{
+			material.Shader = shader;
+			entry.Bind( material, entry.Program.Textures.Select( t => textures[t] ).ToArray() );
+			material.Set( "g_flProgram", (float)id );
+			return true;
+		}
 		if ( program.Textures.Where( ( t, i ) => FrostbiteTextureLoader.Arrays.ContainsKey( (Mount, t) ) != program.Arrays[i] ).Any() ) return false;
 		material.Shader = shader;
 		for ( int i = 0; i < program.Textures.Length; i++ )
