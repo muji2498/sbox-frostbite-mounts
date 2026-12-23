@@ -75,7 +75,7 @@ public partial class FrostbiteCombatWeapon : BaseCombatWeapon
 
 	float _fovBlend;
 	FrostbiteWeaponModel _model;
-	bool Scoped => ScopeReticle is not null && IsAiming && _fovBlend >= 0.999f;
+	bool Scoped => ScopeReticle is not null && IsAiming && _fovBlend >= 0.999f && Owner is { ThirdPerson: false };
 	PlayerController _slowed;
 	float _slowedFrom;
 
@@ -99,6 +99,10 @@ public partial class FrostbiteCombatWeapon : BaseCombatWeapon
 
 	// Thrown things leave the hand a little above the aim, as an arm throws.
 	const float ThrowLift = 0.15f;
+
+	// How far off the third person camera's aim point is looked for, and how far past the muzzle it must be.
+	const float AimPointReach = 20000;
+	const float AimPointNearest = 16;
 
 	protected override void OnControl()
 	{
@@ -169,7 +173,7 @@ public partial class FrostbiteCombatWeapon : BaseCombatWeapon
 	protected override void ModifyCamera( CameraComponent camera, ref CameraView view )
 	{
 		var owner = Owner;
-		if ( CanAim && owner.IsValid() && !owner.ThirdPerson )
+		if ( CanAim && owner.IsValid() && (!owner.ThirdPerson || GetComponent<FrostbiteShoulderCamera>() is { Showing: true }) )
 		{
 			float time = IsAiming ? AimFovInTime : AimFovOutTime;
 			_fovBlend = time <= 0 ? (IsAiming ? 1 : 0) : Math.Clamp( _fovBlend + (IsAiming ? 1 : -1) * Time.Delta / time, 0, 1 );
@@ -239,18 +243,41 @@ public partial class FrostbiteCombatWeapon : BaseCombatWeapon
 		var ray = AimRay;
 		var spread = CurrentSpread;
 		float angle = Game.Random.Float( 0, MathF.PI * 2 ), r = MathF.Sqrt( Game.Random.Float( 0, 1 ) );
-		var direction = (Rotation.LookAt( ray.Forward ) * Rotation.From( MathF.Sin( angle ) * r * spread.y * 0.5f, MathF.Cos( angle ) * r * spread.x * 0.5f, 0 )).Forward;
+		var start = GetMuzzleTransform().Position;
+		var eye = ray.Position;
+		var aim = ray.Forward;
+
+		// The third person camera stands apart from the gun: what's thrown follows its direction, but a shot goes where it looks.
+		if ( Owner is { ThirdPerson: true } owner )
+		{
+			eye = owner.EyePosition;
+			if ( Projectile.Fuse <= 0 && !Projectile.Pack ) aim = TowardsAimPoint( ray, eye, start );
+		}
+		var direction = (Rotation.LookAt( aim ) * Rotation.From( MathF.Sin( angle ) * r * spread.y * 0.5f, MathF.Cos( angle ) * r * spread.x * 0.5f, 0 )).Forward;
 
 		// A first person barrel can poke through cover: start from the eye if the way to the muzzle is blocked.
-		var start = GetMuzzleTransform().Position;
-		var clear = Scene.Trace.Ray( ray.Position, start ).Radius( 2 )
+		var clear = Scene.Trace.Ray( eye, start ).Radius( 2 )
 			.IgnoreGameObjectHierarchy( GameObject.Root )
 			.WithoutTags( "projectile", "trigger" )
 			.Run();
-		if ( clear.Hit ) start = ray.Position;
+		if ( clear.Hit ) start = eye;
 		if ( Projectile.Fuse > 0 || Projectile.Pack ) direction = (direction + Vector3.Up * ThrowLift).Normal;
 
 		LaunchProjectile( start, direction, Attacker );
+	}
+
+	// The way from the muzzle to what the camera looks at, past anything between the camera and the player.
+	Vector3 TowardsAimPoint( Ray ray, Vector3 eye, Vector3 muzzle )
+	{
+		var from = ray.Position + ray.Forward * MathF.Max( Vector3.Dot( eye - ray.Position, ray.Forward ), 0 );
+		var sight = Scene.Trace.Ray( from, from + ray.Forward * AimPointReach )
+			.IgnoreGameObjectHierarchy( GameObject.Root )
+			.WithoutTags( "projectile", "trigger" )
+			.UseHitboxes()
+			.Run();
+		// Right up against something the muzzle is already level with it, or past it.
+		var way = sight.EndPosition - muzzle;
+		return Vector3.Dot( way, ray.Forward ) > AimPointNearest ? way.Normal : ray.Forward;
 	}
 
 	[Rpc.Host]

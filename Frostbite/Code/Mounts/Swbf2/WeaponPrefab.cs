@@ -86,6 +86,7 @@ sealed class WeaponPrefab( Swbf2WeaponInfo info, WeaponPrefab.Kind kind ) : Reso
 		AddWeaponModel( standalone, model, muzzle, Vector3.Zero, overlay: false );
 		root.AddComponent<FrostbiteDroppedModel>().Dropped = standalone;
 		ConfigureMovement( root.AddComponent<FrostbiteMovement>() );
+		ConfigureCamera( root.AddComponent<FrostbiteShoulderCamera>() );
 		ConfigureHud( root.AddComponent<FrostbiteHud>() );
 
 		FrostbiteWeapons.AddThumbnailCamera( root, model, muzzle );
@@ -114,6 +115,16 @@ sealed class WeaponPrefab( Swbf2WeaponInfo info, WeaponPrefab.Kind kind ) : Reso
 		movement.EvadeBackClip = "A_HM_Rifle_Dodge_Back_01";
 		movement.EvadeLeftClip = "A_HM_Rifle_Dodge_Left_01";
 		movement.EvadeRightClip = "A_HM_Rifle_Dodge_Right_01";
+	}
+
+	void ConfigureCamera( FrostbiteShoulderCamera camera )
+	{
+		var info = Swbf2CameraInfo.Read( FirstPersonRig.Get( Host.Database )?.Animations );
+		float scale = FrostbiteModelLoader.Scale;
+		camera.Height = info.Height * scale;
+		camera.CrouchedHeight = info.CrouchedHeight * scale;
+		camera.Side = info.Side * scale;
+		camera.Distance = info.Distance * scale;
 	}
 
 	// The soldier HUD's player bar, its health and evade charges filled in, and the crosshair the weapon's HUD prefab draws.
