@@ -1,0 +1,169 @@
+# Maps
+
+How the mounts turn a game's levels into scenes. Source files are under `Frostbite/Code/`, shaders under `Frostbite/Assets/shaders/frostbite/`.
+
+**Battlefield 4**'s 41 levels are scenes (`mount://bf4/levels/mp/mp_siege/mp_siege.scene`): the 11 multiplayer and
+7 campaign ones, and the expansions' 23 (China Rising to Community Operations and the Night Operations event, under
+`xp{n}/levels/{folder}/{file}`, e.g. `xp1/levels/xp1_001/xp1_001` is Silk Road). **Battlefront II**'s 40 are its multiplayer maps, space battles and the
+seasons' (`s{n}/...`, e.g. `s1/levels/crait_01/crait_01`); its campaign isn't loaded. A level's scene holds its preferred
+game mode, and each other mode is a scene below it (`{level}.scene/{mode}.scene`).
+
+They are built from the level's data (`Formats/Levels/LevelReader.cs`):
+
+- **Static meshes** - the level (`LevelData`) loads its PC sub levels (`SubWorldReferenceObjectData`: CONTENT,
+  Gen4_content), each made of layers (`WorldPartData`) of reference objects: object blueprints (static models, trees,
+  cable proxies) and prefabs, placed by their blueprint transforms. Most props are batched in each world's static model
+  group: members without collision list their instance transforms; the rest leave them to the group's havok asset
+  (`StaticModelGroup_Physics_Win32`), a static compound shape whose 64 byte instances hold a qs transform (position,
+  quaternion, scale) and user data `firstPart | partCount << 24` - the member's `PhysicsPartRange`. Siege of Shanghai
+  is 12.5k meshes of ~970 models; meshes over ~1m collide with their own surface instead of a hull (a hull seals a
+  wall's doorway).
+- **Textures from the shader database** - most level materials name a `ShaderGraph` whose ebx is empty: its textures
+  were compiled into the level's shaders (`{level}/{file}/shaderdb`, res type `36F3F2C0`, see
+  `Formats/Fb2013/ShaderDatabase.cs`). The res is a u32 count of databases, each with sized parameter blocks
+  (u64 size, u64 array offsets; textures from 0x40 to the third offset, 152 bytes each: u64 register, char[136] name as
+  authored, u32 hash, u32 0), then u32 n, n 80 byte solutions (u64 at 72: the parameter block), u32 n and n 32 byte
+  lookups (u32 at 0: the shader graph's name hash, `h = 5381; h = h * 33 ^ c` over its lowercase name). A material's
+  shader graph hash gives the textures its passes sample; overlays most of the level's shaders share (snow, frost,
+  destruction masks) are dropped. Operation Locker: 333 shader graphs, read in 0.3 s.
+- **The game's own pixel shaders** - each level material's compiled pixel shader is read from the shader database and
+  translated, so it samples the textures it names with the game's own channel packing and maths (`Formats/Dxbc/
+  Sm4Expressions.cs`, `GBufferProgram.cs`). The SM4/5 bytecode is run symbolically into scalar expressions; the
+  G-buffer pass's targets give albedo (target 1 squared), normal (target 0, x2-1, Frostbite's world axes) and
+  smoothness (target 0 alpha), and a decal pass (two targets, coverage in alpha) gives a film drawn over what's under
+  it (water in a drain). The pass that adds a surface's glow is translated with it (a ticker's text scrolling behind its
+  screen's pixels), as a factor of the colour the material's parameters give it, so an object's variation or the level's
+  logic can still change that. Its inputs carry no semantics, so they are told apart by what they do: the world position is
+  the one that, moved with the camera, leaves the output as it was; UVs are what texture reads are made of; the tangent
+  frame is what turns the normal maps' mean into the surface normal; the vertex colour is what's left. A preset graph's
+  block names no textures: `texture_Diffuse` is the mesh variation's `Diffuse`. While the level loads, materials are
+  drawn as name matching gives them; once it's up, `FrostbiteShaderPrograms` translates them off the main thread,
+  writes each as straight-line HLSL, compiles them up to 128 to a copy of the material's shader (`Shader.CompileAsync`,
+  which caches what it built), and moves each material to its copy, with the progress on screen. What only shows once a
+  prop breaks is compiled with the rest.
+- **SWBF2's pixel shaders** - the same translator, fed by SWBF2's own database (`{level}/rvmdatabase_dx11rvmdatabase`, see
+  `Formats/Fb2017/RvmDatabase.cs` and `LevelRenderDatabase.cs`): a mesh's shader block depot names each section's surface
+  shader, whose passes say which material parameter each register reads. What its inputs are is read from the vertex
+  shader that fills them (`Dxbc/SurfaceInputs.cs`), picked by the mesh's vertex layout. Its G-buffer (`Fb2017GBuffer.cs`) holds the
+  normal as a cube face and a place on it, linear albedo, smoothness, metalness, occlusion and emission, which is
+  brought to the scene's scale as the level's lights are. What's blended over it is read from its own passes: a decal
+  or a stain from the pass that blends it into the G-buffer, and glass, foam and glowing planes from the ones that light
+  themselves, whose albedo, normal and smoothness are worked back from how they answer the sun (`Dxbc/SunLight.cs`).
+  `frostbite_decal.shader` draws them all: how much of the surface is there and how much shows through it are apart.
+  Texture arrays (a cliff's four kinds of rock detail) load as arrays, and a program picks the layer a pixel reads.
+  A section whose shader can't be read keeps what name matching gives it.
+- **Live indirect light** - Enlighten's baked data isn't read. A game with `LiveIndirectLight` gets
+  `FrostbiteIndirectLight` in its place (DDGI): light probes cast rays through the level's collision every frame,
+  gathering the sky, the sun and the lamps on what they hit and the light the probes there already have, and fill the engine's
+  `IndirectLightVolume`s, so everything the engine lights takes its ambient from them. A coarse grid covers the play
+  area and a fine one goes with the camera. Rays don't know of glowing surfaces, so in a level with no sun, an
+  interior lit by its panels, the ambient light falls on everything they hit instead. A level with neither sun nor lamps
+  keeps its flat ambient light.
+  Other games light what's under cover with `FrostbiteBounceProbes`, traced once. No bake is needed for either.
+- **Texture size** - textures made from data can't be evicted, and a level holds thousands of 2048 maps, so BF4's level
+  textures load at most as many texels as a 512 square, terrain's as a 1024 one (the top mips are skipped; a long
+  strip, a ticker's line of text say, keeps its height); weapons, characters, the UI and sky panoramas keep
+  every mip. Operation Locker builds in ~20 s.
+- **Visual environment** - the level's `VisualEnvironmentBlueprint`s (`Formats/Levels/LevelEnvironment.cs`): the
+  visible ones (entity `Enabled`, `Visibility` > 0) apply in priority order over the one with the most components
+  (Operation Locker's panopticon and sun-off ones start invisible). Read: outdoor light (sun rotation and colour),
+  Enlighten's sky box colours (the ambient), fog with height fog, the sky (`PanoramicTexture`, its UV window,
+  rotation in radians, tiling, `BrightnessScale`), tonemap (exposure limits, bloom), colour correction, vignette,
+  dynamic AO and wind. The panorama is drawn by `frostbite_sky.shader` (u: bearing plus rotation over a full turn;
+  v: the UV window's rows are elevations, 1 straight up, 0 the horizon and -1 straight down, by angle, with the image's
+  top row at the highest) as a mount material (`{level}_sky`); the post effects go on an unbounded post-process volume.
+- **Interiors** - a game with `AreaEnvironments` (SWBF2) switches to an area's environment while the camera is in it
+  (`Formats/Levels/LevelReader.Interiors.cs`): an `AreaProximityEntityData` is linked to boxes, spheres and outlines, and
+  its value, 1 inside them and falling to 0 over `ProximityDistance`, is the `Visibility` of a visual environment. Such an
+  environment changes only the fields its components list in `PropertyOverrides`. `FrostbiteWeather` lays them over the
+  level's by priority: exposure, fog, colour grade, sky, and the sun put out in rooms it can't reach, though the light
+  probes keep the sun outside. Areas that logic starts, one for each time of day, use the preferred one.
+- **Light units** - older Frostbite games give lights relative to each other (BF4: `SunColor`, `BrightnessScale`,
+  `MinExposure`/`MaxExposure`); later ones use physical units: the sun's `SunIntensity` in lux, the sky's `LuminanceScale`
+  and the fog's and sky box's colours in nits, the camera's `MinEV`/`MaxEV` as EV100. Which one a level uses is read from
+  its components, not set by game. Physical units are brought to the scene's scale in `LevelEnvironment.Units.cs`: divided by
+  what the camera shows as white at the middle of the level's exposure range (`1.2 x 2^EV100`), the sun's lux over pi
+  first, with the range as exposure limits either side of 1, moved by `ExposureCompensation`, which the engine adds after
+  holding the exposure to its range. Their ambient, and the cube the engine's image based light
+  takes, come from the sky panorama as it's drawn (`FrostbiteSkyLight`), not the Enlighten sky box, whose values needn't
+  match the sun's; the sky box counts only where it's the brighter, as round an interior.
+- **Tonemapping** - a level whose colour correction gives an `HdrColorGradingLut` (most of SWBF2's) is mapped to the screen
+  as the engine's own shaders do it, its `TonemapMethod` and `ColorGradingTexture` left out (`Formats/Levels/DisplayGrade.cs`).
+  The exposed light, 1 being 100 nits, indexes that 33 x 33 x 33 cube by its ST 2084 codes, and the cube holds the graded
+  light in the same codes (10 bits a channel, green running up the rows). The colour correction's sliders act on those
+  codes. The result is bleached as it brightens (in ICtCp), then rolled off above a quarter of the screen's white, its hue
+  kept: a low orange sun comes out peach, not red. All of it is baked into one lookup as the level loads, drawn by
+  `frostbite_grade.shader` as the `CurveMaterial` of s&box's `Tonemapping` (a mount material, `{level}_displaygrade`). Levels
+  without one, all of BF4's among them, take the s&box curve nearest their `TonemapMethod`, their sliders and their cube.
+- **Lamps in physical units** - SWBF2 places its lights as `Pbr{Sphere,Tube,Spot,Rectangular}LightEntityData`
+  (`Formats/Levels/LevelReader.Lamps.cs`): `Intensity` in lumens times a colour that isn't normalized, which is spread over
+  the angle each shape shines into and brought to the scene's scale as the sun's is. They fall off as
+  `1 / (d^2 + AttenuationOffset)`, in meters, and end at `AttenuationRadius`. A tube is lit as a point and a rectangle as a
+  cone.
+- **Lamps, water and effects** - point and spot lights are placed as the level has them, some moved by its sequences. Water
+  is s&box water bodies with the game's foam and shallows, boats riding its waves. Particle effects, ambient sound by area,
+  wind, sun flares and the movies on screens are played from the game's assets.
+- **Destruction and events** - props with health change looks and break into their parts, glass shatters, and barrels burn
+  and explode (`FrostbiteDestructible`, `FrostbiteExplosive`, `FrostbiteGlass`). Small loose ones are networked sandbox props
+  (`FrostbiteProps`). The level's logic (`FrostbiteLogic`) runs its timelines, so BF4's levolution (Siege of Shanghai's
+  skyscraper, `mp_naval`'s storm) can be set off and reset from its menu.
+- **Lifts and prompts** - the logic's prompts (`GameInteractionEntityData` with a text id, like `ID_M_HUD_ELEVATOR`) are
+  pressable and send their `OnInteraction`. BF4's lifts are a cab at each end of the shaft (`pf_elevator_03_teleport`):
+  the button starts a 12 s sequence that closes both cabs' doors, swaps whoever stands in one cab's box with whoever stands
+  in the other's (`TeleportAreaEntityData`, its `SourceArea` and `TargetArea` linked through each cab's interface to its
+  OBB) and opens the doors. The far cab is placed by an interface value (`LinearTransform (...)` in the prefab's
+  interface fields, passed down through each instance), and which side of a cab has working doors by bools passed into
+  it, folded to their start values (`SyncedBool` -> `BoolHub` -> `Not`). A reference whose `Enabled` follows a bool the
+  logic sets is switched with it (Siege of Shanghai's rubble appears as the skyscraper falls); compares flagged
+  `TriggerOnStart` fire as the level starts, and an `EventSwitch` steps through its outputs.
+- **Automatic doors** - doors that open while a player stands in a box beside them, and close once the last one has
+  left (`Formats/Levels/LevelReader.AutomaticDoors.cs`, `FrostbiteAutomaticDoor`). BF4 wires each up in its own prefab: a
+  `GeometryTriggerEntityData` linked to an `OBBData`, whose `OnEnter`, or a compare of its count of players, starts the
+  sequences that move the leaves. What leaving starts says when the door closes; where it starts nothing, the one sequence
+  opens and closes it (speed gates). SWBF2's are worked by a shared prefab (`GameConventions.DoorController`) given the box,
+  the leaves, how far each slides, along which axis and in what time. Its doors can be a team's, opening from that team's
+  own box, or one way, each team having a box on its side; the player's team comes from `FrostbiteCapturePoint.TeamOf`,
+  which a game mode sets, and until one does a team's door opens for anyone. Their sounds (`DiceSoundEntityData`) are one
+  asset that answers to `Open` and `Close`: a shared patch whose samplers the asset's `NodeConfigs` give their waves, pitch
+  and amplitude. A door on something that moves (Siege of Shanghai's skyscraper) goes with it. Doors the files lock, or
+  leave to prompts and game modes, stay as placed.
+- **Ladders** - a model whose entity carries a `LadderComponentData` (`objects/props/ladderset_02/...`, placed alone or
+  in a static model group) gets a trigger tagged `ladder` over its bounds, which the player controller's ladder mode
+  climbs. The mode faces the climber along the box's thinner horizontal axis, so the box is deepened by a player's
+  reach on both sides, kept wider than it is deep, and stands a little above the top rung so feet clear the landing.
+- **Flags** - one mode's capture points (Conquest Large's where the level has it; a level holds every mode's): each
+  `CapturePointEntityData` in a mode's flag prefab (`cq_capturepointprefab_bf4_a` names flag A; HQs can't be taken), its
+  area the outline the level links to the prefab, and its timings. A flag's height follows how far the point is taken,
+  through the sequence its capture progress feeds, and its cloth shows the holding side's faction (the level's
+  `DefaultTeam1Faction`/`DefaultTeam2Faction`) by the colour map its variation names in the level's mesh variation
+  databases. The Flags menu hands a point to a team, or resets them all. A game mode drives them through
+  `FrostbiteCapturePoint`: `SetState`/`SetOwner`, or setting `FrostbiteCapturePoint.TeamOf` so players standing in an
+  area take it - winding the enemy's flag down, then raising their own, faster the more of them there are.
+- **Spawn points** - conquest's soldier spawns (`CharacterSpawnReferenceObjectData` in its HQ and flag prefabs), or
+  every spawn on a level without conquest. Other modes park some of theirs until the game moves them (rush's bases
+  sit under Operation Locker's mountain, deathmatch's float off the map).
+- **Terrain** - the layer's `TerrainEntityData` names the `TerrainData`, whose streaming tree
+  (`Formats/Levels/TerrainReader.cs`) lists the height tiles as (size, chunk guid) records: 133 x 133 u16 heights
+  (128 cells, 2 border samples before and 3 after, so neighbours share 5), padded to 37,759 bytes, then masks; or four
+  children packed together after their parent. SWBF2 also stores tiles inside the tree itself, 137 samples wide. Some terrains (Silk Road, Final Stand's `xp4_subbase`) use 69 x 69
+  tiles (64 cells); the width isn't read from the data, so tiles are placed at each width and the one that places
+  the most wins. Heights are fractions of the terrain's height range (a float at 0x2F
+  of the tree: 1024 or 2048 m). The table's node flags aren't decoded, so each tile is placed from its data: LODs
+  are point sampled (every second sample of a child is its parent's) and neighbours' shared borders are identical.
+  Walking those links places every tile; the result spans the level's `WorldSizeXZ`. Trees stand within 0.1-0.4 m of
+  it on Zavod 311, Golmud Railway, Lancang Dam, Paracel Storm and Dawnbreaker. It's one model per level
+  (`{level}_terrain`, registered like the meshes so scenes reference it by path), a mesh per square km with mesh
+  collision, holes where the heights leave them, and short skirts to hide cracks where resolutions meet. Its texture is
+  the one its layers use most, with another on steep ground.
+- **Menu name and thumbnail** - the level's description (`{level}/description_win32`) names it by string id
+  (`ID_M_LEVELNAME_MP_SIEGE`), looked up in the game's English text (`Formats/Localization.cs`: `localization/fs_us_loc`,
+  an `FsUITextDatabase` whose binary chunk lists (id hash, offset) pairs and byte strings, the hash being
+  `h = 0xFFFFFFFF; h = h * 33 + c`; its histogram chunk maps bytes 0x80+ to characters). The thumbnail is the level's
+  loading screen (`levels/mp/mp_siege/ui/mp_siege_loading01`, or another loading image in the level's `ui` folder -
+  the expansions name theirs differently), else its menu thumbnail, else (Night Operations, Community Operations)
+  the event's quick match image. Both show in the main menu's map picker. Battlefront II has no picture of any map, so
+  its maps are listed without one.
+
+Not read yet: the terrain's layer masks (which blend its textures tile by tile), Enlighten's baked lighting, and vehicles
+beyond their models, which can't be driven. Materials in neither a mesh variation nor the shader database fall back to name
+matching and can pick a window atlas or glass mask.

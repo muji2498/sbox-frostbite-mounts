@@ -12,5 +12,8 @@ obj/
 # Baked level lighting: large, and rebuilt from the Frostbite editor menu
 Frostbite/Assets/lightmaps/
 
-# Working notes, kept out of the repository
-docs/
+# Working notes, kept out of the repository, apart from the published docs
+docs/*
+!docs/file-formats.md
+!docs/maps.md
+!docs/weapons.md
