@@ -461,11 +461,23 @@ public sealed class Sm4Expressions
 		return tagged;
 	}
 
-	int FloatOf( int a ) => _ints.TryGetValue( a, out var x ) ? x.Of : Unknown();
+	int FloatOf( int a ) => WholeOf( a ) ?? Unknown();
+
+	// A varying integer as a float: one made from a float, or a comparison's result, -1 where it's true.
+	int? WholeOf( int a ) => _ints.TryGetValue( a, out var x ) ? x.Of : _masks.Contains( a ) ? Make( ScalarOp.Neg, a ) : IsConst( a ) ? Const( (int)Bits( Nodes[a].Value ) ) : null;
+
+	int Whole( int value )
+	{
+		int tagged = Nodes.Count;
+		Nodes.Add( new Node( ScalarOp.Unknown, value, 0, 0, 0, 0, 0 ) );
+		_ints[tagged] = (value, false);
+		return tagged;
+	}
 
 	int Integer( Sm4Op op, int a, int b, int c )
 	{
-		if ( !IsConst( a ) || !IsConst( b ) || !IsConst( c ) ) return Unknown();
+		if ( !IsConst( a ) || !IsConst( b ) || !IsConst( c ) )
+			return op == Sm4Op.IAdd && WholeOf( a ) is { } left && WholeOf( b ) is { } right ? Whole( Add( left, right ) ) : Unknown();
 		uint x = Bits( Nodes[a].Value ), y = Bits( Nodes[b].Value ), z = Bits( Nodes[c].Value );
 		uint v = op switch
 		{
@@ -610,8 +622,15 @@ public sealed class Sm4Expressions
 			{
 				if ( raw )
 				{
-					// An integer's negation and magnitude, on constants only.
-					if ( !IsConst( w[i] ) ) { w[i] = Unknown(); continue; }
+					// An integer's negation and magnitude.
+					if ( !IsConst( w[i] ) )
+					{
+						if ( WholeOf( w[i] ) is not { } whole ) { w[i] = Unknown(); continue; }
+						if ( (op.Modifier & 2) != 0 ) whole = Make( ScalarOp.Abs, whole );
+						if ( (op.Modifier & 1) != 0 ) whole = Make( ScalarOp.Neg, whole );
+						w[i] = Whole( whole );
+						continue;
+					}
 					int bits = (int)Bits( Nodes[w[i]].Value );
 					if ( (op.Modifier & 2) != 0 ) bits = Math.Abs( bits );
 					if ( (op.Modifier & 1) != 0 ) bits = -bits;
@@ -678,7 +697,7 @@ public sealed class Sm4Expressions
 
 	int Raw( uint bits ) => Const( BitConverter.Int32BitsToSingle( (int)bits ) );
 
-	int Input( int register, int component ) => Add( new Node( ScalarOp.Input, 0, 0, 0, 0, register, component ) );
+	public int Input( int register, int component ) => Add( new Node( ScalarOp.Input, 0, 0, 0, 0, register, component ) );
 
 	int Unknown() => Add( new Node( ScalarOp.Unknown, 0, 0, 0, 0, 0, 0 ) );
 
@@ -733,6 +752,7 @@ public sealed class Sm4Expressions
 			case ScalarOp.Add:
 				if ( IsConst( a ) && x == 0 ) return b;
 				if ( IsConst( b ) && y == 0 ) return a;
+				if ( na.Op == ScalarOp.Neg && na.A == b || Nodes[b].Op == ScalarOp.Neg && Nodes[b].A == a ) return Zero;
 				break;
 			case ScalarOp.Mad:
 				if ( IsConst( a ) && x == 0 || IsConst( b ) && y == 0 ) return c;
@@ -810,10 +830,12 @@ public sealed class Sm4Expressions
 	}
 
 	/// <summary>An expression with the nodes <paramref name="value"/> gives another for replaced by it.</summary>
-	public int Replace( int root, Func<int, int?> value )
+	public int Replace( int root, Func<int, int?> value ) => Replace( new[] { root }, value )[0];
+
+	public int[] Replace( IReadOnlyList<int> roots, Func<int, int?> value )
 	{
 		var made = new Dictionary<int, int>();
-		foreach ( var id in Reach( new[] { root } ).OrderBy( x => x ).ToList() )
+		foreach ( var id in Reach( roots ).OrderBy( x => x ).ToList() )
 		{
 			var n = Nodes[id];
 			int arity = Arity( n.Op );
@@ -821,7 +843,7 @@ public sealed class Sm4Expressions
 			else if ( n.Reads ) made[id] = Sample( n.Register, made[n.A], made[n.B], arity > 2 ? made[n.C] : null, n.Channel );
 			else made[id] = arity == 0 ? id : Make( n.Op, made[n.A], arity > 1 ? made[n.B] : 0, arity > 2 ? made[n.C] : 0 );
 		}
-		return made[root];
+		return roots.Select( x => made[x] ).ToArray();
 	}
 
 	/// <summary>The nodes an expression reads, itself included.</summary>

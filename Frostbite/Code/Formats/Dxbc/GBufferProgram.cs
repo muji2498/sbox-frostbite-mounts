@@ -8,11 +8,11 @@ namespace Frostbite.Dxbc;
 /// A material's own pixel shader translated into a program the surface runs: its albedo, normal, smoothness and
 /// the rest as the game's shader computes them, from the same textures.
 /// </summary>
-public sealed class GBufferProgram
+public sealed class GBufferProgram : IPixelProgram
 {
 	public ScalarProgram Program;
 	// The textures by slot, and whether each is read with sRGB decoding.
-	public string[] Textures;
+	public string[] Textures { get; private set; }
 	public bool[] Srgb;
 	// And which are texture arrays.
 	public bool[] Arrays;

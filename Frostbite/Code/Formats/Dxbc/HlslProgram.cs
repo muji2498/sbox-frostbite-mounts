@@ -20,17 +20,35 @@ public static class HlslProgram
 	public static string Function( Sm4Expressions e, string name, IReadOnlyList<int> roots, IReadOnlyList<int> outputs,
 		Func<int, int, string> input, Func<int, string> texture, Func<int, bool> srgb, string sampler, int inputCount, int outputCount )
 	{
-		var nodes = e.Nodes;
-		var needed = e.Reach( roots ).OrderBy( x => x ).ToList();
 		var text = new StringBuilder();
 		text.Append( $"void {name}( float i[{inputCount}], inout float o[{outputCount}] )\n{{\n" );
-		var reads = new Dictionary<(int Register, int U, int V, int Layer), string>();
-		string N( int id ) => $"n{id}";
+		var written = new HlslValues( e, text, input, ( read, at ) => $"{texture( read.Register )}.Sample( {sampler}, {(read.Op == ScalarOp.Sample ? $"float2( {at( read.A )}, {at( read.B )} )" : $"float3( {at( read.A )}, {at( read.B )}, {at( read.C )} )")} )", srgb );
+		written.Write( roots, "\t" );
+		for ( int k = 0; k < roots.Count; k++ ) text.Append( $"\to[{outputs[k]}] = {written.Name( roots[k] )};\n" );
+		text.Append( "}\n" );
+		return text.ToString();
+	}
+}
 
-		foreach ( var id in needed )
+/// <summary>
+/// A shader's values as they're written into a block of HLSL, each once: one written is there for whatever follows in its block.
+/// <paramref name="read"/> gives the HLSL that reads a texture, from the read and its operands' names.
+/// </summary>
+public sealed class HlslValues( Sm4Expressions e, StringBuilder text, Func<int, int, string> input, Func<Sm4Expressions.Node, Func<int, string>, string> read, Func<int, bool> srgb )
+{
+	readonly HashSet<int> _written = new();
+	readonly Dictionary<(int Register, int U, int V, int Layer), string> _reads = new();
+
+	public string Name( int id ) => $"n{id}";
+
+	/// <summary>Writes what <paramref name="roots"/> are made of that isn't written yet.</summary>
+	public void Write( IEnumerable<int> roots, string indent )
+	{
+		foreach ( var id in e.Reach( roots ).OrderBy( x => x ) )
 		{
-			var n = nodes[id];
-			string a = N( n.A ), b = N( n.B ), c = N( n.C );
+			if ( !_written.Add( id ) ) continue;
+			var n = e.Nodes[id];
+			string a = Name( n.A ), b = Name( n.B ), c = Name( n.C );
 			string value;
 			switch ( n.Op )
 			{
@@ -40,13 +58,13 @@ public static class HlslProgram
 				case ScalarOp.SampleLayer:
 				{
 					var key = (n.Register, n.A, n.B, n.C);
-					if ( !reads.TryGetValue( key, out var read ) )
+					if ( !_reads.TryGetValue( key, out var made ) )
 					{
-						read = reads[key] = $"t{id}";
-						text.Append( $"\tfloat4 {read} = {texture( n.Register )}.Sample( {sampler}, {(n.Op == ScalarOp.Sample ? $"float2( {a}, {b} )" : $"float3( {a}, {b}, {c} )")} );\n" );
-						if ( srgb( n.Register ) ) text.Append( $"\t{read}.rgb = SrgbToLinearProgram( {read}.rgb );\n" );
+						made = _reads[key] = $"t{id}";
+						text.Append( $"{indent}float4 {made} = {read( n, Name )};\n" );
+						if ( srgb( n.Register ) ) text.Append( $"{indent}{made}.rgb = SrgbToLinearProgram( {made}.rgb );\n" );
 					}
-					value = $"{read}.{"xyzw"[n.Channel]}";
+					value = $"{made}.{"xyzw"[n.Channel]}";
 					break;
 				}
 				case ScalarOp.Add: value = $"{a} + {b}"; break;
@@ -76,15 +94,12 @@ public static class HlslProgram
 				case ScalarOp.Neg: value = $"-{a}"; break;
 				default: throw new InvalidOperationException( $"{n.Op} can't be written out" );
 			}
-			text.Append( $"\tfloat {N( id )} = {value};\n" );
+			text.Append( $"{indent}float {Name( id )} = {value};\n" );
 		}
-		for ( int k = 0; k < roots.Count; k++ ) text.Append( $"\to[{outputs[k]}] = {N( roots[k] )};\n" );
-		text.Append( "}\n" );
-		return text.ToString();
 	}
 
 	// Exactly the shader's value, infinities and NaNs too.
-	static string Literal( float value ) =>
+	public static string Literal( float value ) =>
 		float.IsFinite( value ) && !(value == 0 && float.IsNegative( value )) && value == float.Parse( value.ToString( "R", CultureInfo.InvariantCulture ), CultureInfo.InvariantCulture )
 			? value.ToString( "R", CultureInfo.InvariantCulture ) + (value.ToString( "R", CultureInfo.InvariantCulture ).Contains( 'E' ) || value.ToString( "R", CultureInfo.InvariantCulture ).Contains( '.' ) ? "" : ".0")
 			: $"asfloat( 0x{BitConverter.SingleToUInt32Bits( value ):X8}u )";
