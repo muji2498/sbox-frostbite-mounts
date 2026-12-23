@@ -758,7 +758,8 @@ public sealed partial class FrostbiteHudPanel : PanelComponent
 	{
 		if ( _lines is null && _dot is null && _ring is null ) return;
 		var weapon = Hud.Weapon;
-		bool hide = weapon is FrostbiteCombatWeapon { IsAiming: true } && Hud.CrosshairHidesWhileAiming;
+		// In third person there are no sights to look through instead.
+		bool hide = weapon is FrostbiteCombatWeapon { IsAiming: true, Owner.ThirdPerson: false } && Hud.CrosshairHidesWhileAiming;
 		var center = size * 0.5f;
 
 		float fov = Scene.Camera?.FieldOfView ?? 90;

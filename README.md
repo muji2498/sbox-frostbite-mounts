@@ -76,6 +76,10 @@ While a blaster is held the player moves as the game's soldiers do (`FrostbiteMo
 and jump height come from the soldier's physics asset, and the combat roll, on the walk key or a double tap of crouch,
 from the evade ability's, with its charges and recharge time.
 
+In third person the camera stands over the shoulder (`FrostbiteShoulderCamera`), as far up, out and behind as the game's
+does. **J** swaps shoulders (`frostbite_shoulder_key` changes the key), and the choice is kept (`frostbite_left_shoulder`).
+Aiming zooms there too, and shots go from the muzzle to what the crosshair is on.
+
 ### HUD
 
 With a mounted weapon in hand, `FrostbiteHud` draws the game's own HUD in place of the sandbox's. It's built from the
