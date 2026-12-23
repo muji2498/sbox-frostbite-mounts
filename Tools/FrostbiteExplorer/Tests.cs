@@ -251,6 +251,7 @@ static partial class Program
         if (mode == "terrpits") { RunTerrPits(db, args[1]); return; }
         if (mode == "paintscan") { RunPaintScan(db, args[1]); return; }
         if (mode == "graphvecs") { if (args.Length > 2) RunGraphVecs(db, args[1], args[2]); else RunGraphVecs(db, args[1]); return; }
+        if (mode == "inputkeys") { RunInputKeys(db, args[1], args.Length > 2 ? args[2] : null); return; }
         if (mode == "wiring") { RunWiring(db, args[1]); return; }
         if (mode == "envs") { RunEnvs(db, args[1]); return; }
         if (mode == "envscan") { RunEnvScan(db); return; }
