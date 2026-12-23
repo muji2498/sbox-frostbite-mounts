@@ -1,0 +1,96 @@
+// Frostbite window glass (BF4's glass shader graphs: objectpreset_glass, ss_mp_siege_windows_distlod_01, kitchenglass...).
+// BF4's window maps are the grime on the glass, not its colour: white where it's clean (t_windowspec_01_d, white with
+// grimy edges), streaked grey where it's dirty (t_window_glass_02_d), dark for a car's tinted glass. Here the glass is
+// nearly clear where its map is light, and as dark as it is the map's colour, more opaque and duller.
+// Drawn in the forward pass only: it casts no shadow, so the sun comes in through the windows.
+
+HEADER
+{
+	Description = "Frostbite glass";
+}
+
+FEATURES
+{
+	#include "common/features.hlsl"
+}
+
+MODES
+{
+	Forward();
+}
+
+COMMON
+{
+	#define S_TRANSLUCENT 1
+	#define BLEND_MODE_ALREADY_SET 1
+	#define DEPTH_STATE_ALREADY_SET 1
+
+	#include "common/shared.hlsl"
+
+	#define CUSTOM_MATERIAL_INPUTS
+}
+
+struct VertexInput
+{
+	#include "common/vertexinput.hlsl"
+};
+
+struct PixelInput
+{
+	#include "common/pixelinput.hlsl"
+};
+
+VS
+{
+	#include "common/vertex.hlsl"
+
+	PixelInput MainVs( VertexInput v )
+	{
+		return FinalizeVertex( ProcessVertex( v ) );
+	}
+}
+
+PS
+{
+	RenderState( BlendEnable, true );
+	RenderState( SrcBlend, SRC_ALPHA );
+	RenderState( DstBlend, INV_SRC_ALPHA );
+	RenderState( DepthWriteEnable, false );
+
+	#include "common/pixel.hlsl"
+
+	SamplerState g_sSampler0 < Filter( ANISO ); AddressU( WRAP ); AddressV( WRAP ); >;
+
+	CreateInputTexture2D( Color, Srgb, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
+	Texture2D g_tColor < Channel( RGBA, Box( Color ), Srgb ); OutputFormat( DXT5 ); SrgbRead( True ); >;
+
+	float g_flClearOpacity < UiGroup( ",0/,0/0" ); Default1( 0.12 ); Range1( 0, 1 ); >;
+	float g_flDirtOpacity  < UiGroup( ",0/,0/0" ); Default1( 0.5 ); Range1( 0, 1 ); >;
+
+	float4 MainPs( PixelInput i ) : SV_Target0
+	{
+		float2 uv = i.vTextureCoords.xy;
+		float3 color = Tex2DS( g_tColor, g_sSampler0, uv ).rgb;
+
+		// how dirty, from how dark the map is as it was painted (its sRGB read undone)
+		float dirt = saturate( 1.0 - pow( saturate( dot( color, float3( 0.333, 0.333, 0.333 ) ) ), 1.0 / 2.2 ) );
+
+		Material m = Material::Init();
+		m.Albedo           = color;
+		m.Opacity          = saturate( g_flClearOpacity + dirt * g_flDirtOpacity );
+		m.Roughness        = lerp( 0.03, 0.5, dirt );
+		m.Metalness        = 0;
+		m.AmbientOcclusion = 1;
+		m.TintMask         = 1;
+		m.Transmission     = 0;
+		m.Emission         = float3( 0, 0, 0 );
+
+		m.Normal        = normalize( i.vNormalWs );
+		m.WorldTangentU = i.vTangentUWs;
+		m.WorldTangentV = i.vTangentVWs;
+		m.TextureCoords = uv;
+		m.LightmapUV    = i.vLightmapUV;
+
+		return ShadingModelStandard::Shade( i, m );
+	}
+}

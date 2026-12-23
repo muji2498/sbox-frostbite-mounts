@@ -1,0 +1,25 @@
+{
+  "Title": "Frostbite",
+  "Type": "mount",
+  "Org": "local",
+  "OrgTitle": null,
+  "Ident": "frostbite",
+  "Schema": 1,
+  "IncludeSourceFiles": false,
+  "Resources": null,
+  "PublishUsedAssetsOnly": false,
+  "PackageReferences": [],
+  "EditorReferences": null,
+  "Mounts": [
+    "bf4",
+    "swbf2"
+  ],
+  "IsStandaloneOnly": false,
+  "AI": {
+    "EnableMcpCommunication": true
+  },
+  "Metadata": {
+    "ParentPackage": "facepunch.sandbox",
+    "StartupScene": "scenes/sandbox.scene"
+  }
+}

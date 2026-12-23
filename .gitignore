@@ -1,0 +1,16 @@
+# build output (the s&box project keeps its own rules in Frostbite/.gitignore)
+bin/
+obj/
+
+# editors
+.vs/
+.idea/
+*.user
+
+.claude/
+
+# Baked level lighting: large, and rebuilt from the Frostbite editor menu
+Frostbite/Assets/lightmaps/
+
+# Working notes, kept out of the repository
+docs/

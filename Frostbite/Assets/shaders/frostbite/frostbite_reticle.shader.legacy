@@ -1,0 +1,79 @@
+// Frostbite sight reticle (BF4's holographic and red dot reticles).
+// BF4 draws a sight's reticle on a quad in the sight's window, seen only while aimed in; the reticle is the texture's
+// alpha (reticles/{1x,3x...}/*_gen4_d), glowing in the player's reticle colour (red by default). Here it covers what's
+// behind it where the alpha says (premultiplied, so it stays red against a bright sky and the rest of the window stays
+// clear), and is only drawn while the view model sets FrostbiteReticle to 1.
+
+HEADER
+{
+	Description = "Frostbite reticle";
+}
+
+FEATURES
+{
+	#include "common/features.hlsl"
+}
+
+MODES
+{
+	Forward();
+}
+
+COMMON
+{
+	#define S_TRANSLUCENT 1
+	#define BLEND_MODE_ALREADY_SET 1
+	#define DEPTH_STATE_ALREADY_SET 1
+
+	#include "common/shared.hlsl"
+
+	#define CUSTOM_MATERIAL_INPUTS
+}
+
+struct VertexInput
+{
+	#include "common/vertexinput.hlsl"
+};
+
+struct PixelInput
+{
+	#include "common/pixelinput.hlsl"
+};
+
+VS
+{
+	#include "common/vertex.hlsl"
+
+	PixelInput MainVs( VertexInput v )
+	{
+		return FinalizeVertex( ProcessVertex( v ) );
+	}
+}
+
+PS
+{
+	RenderState( BlendEnable, true );
+	RenderState( SrcBlend, ONE );
+	RenderState( DstBlend, INV_SRC_ALPHA );
+	RenderState( DepthWriteEnable, false );
+	RenderState( CullMode, NONE );
+
+	#include "common/pixel.hlsl"
+
+	SamplerState g_sReticle < Filter( ANISO ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+	CreateInputTexture2D( Reticle, Linear, 8, "None", "_mask", ",0/,0/0", Default4( 0.0, 0.0, 0.0, 0.0 ) );
+	Texture2D g_tReticle < Channel( RGBA, Box( Reticle ), Linear ); OutputFormat( DXT5 ); SrgbRead( False ); >;
+
+	float3 g_vReticleColor < UiType( Color ); UiGroup( ",0/,0/0" ); Default3( 1.0, 0.08, 0.04 ); >;
+	float g_flReticleBrightness < UiGroup( ",0/,0/0" ); Default1( 2.0 ); Range1( 0, 32 ); >;
+
+	// set on the view model's scene object while aimed in
+	float g_flReticleVisible < Attribute( "FrostbiteReticle" ); Default1( 0.0 ); >;
+
+	float4 MainPs( PixelInput i ) : SV_Target0
+	{
+		float mask = Tex2DS( g_tReticle, g_sReticle, i.vTextureCoords.xy ).a * g_flReticleVisible;
+		return float4( g_vReticleColor * g_flReticleBrightness * mask, mask );
+	}
+}

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Standalone console tool for poking at Frostbite game data with the mount's Frostbite code (no s&box editor needed). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>preview</LangVersion>
+    <Optimize>true</Optimize>
+    <!-- s&box's install: FACEPUNCH_ENGINE where set, else Steam's default folder. -->
+    <SboxEngine Condition="'$(SboxEngine)' == ''">$(FACEPUNCH_ENGINE)</SboxEngine>
+    <SboxEngine Condition="'$(SboxEngine)' == ''">C:\Program Files (x86)\Steam\steamapps\common\sbox</SboxEngine>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Frostbite/Code/Formats/**/*.cs" />
+    <!-- Each game's own readers and conventions: no engine types, so the tool reads its games as the mounts do. -->
+    <Compile Include="../../Frostbite/Code/Mounts/*/Formats/**/*.cs" />
+  </ItemGroup>
+  <!-- The Frostbite code uses s&box's math types (Vector3, Rotation, Matrix...), which live in this plain .NET assembly. -->
+  <ItemGroup>
+    <Reference Include="Sandbox.System">
+      <HintPath>$(SboxEngine)\bin\managed\Sandbox.System.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,70 @@
+// Frostbite shadow plane (BF4's car and blob shadows: objects/props/vehicles/carshadows, a quad under a parked car).
+// Its texture is a dark blob on white with no alpha; BF4 multiplies it over what's below, so the white edges leave the
+// ground as it is and the middle darkens it. Drawn here the same way: the colour times what's behind, no depth written.
+
+HEADER
+{
+	Description = "Frostbite multiply";
+}
+
+FEATURES
+{
+	#include "common/features.hlsl"
+}
+
+MODES
+{
+	Forward();
+}
+
+COMMON
+{
+	#define S_TRANSLUCENT 1
+	#define BLEND_MODE_ALREADY_SET 1
+	#define DEPTH_STATE_ALREADY_SET 1
+
+	#include "common/shared.hlsl"
+
+	#define CUSTOM_MATERIAL_INPUTS
+}
+
+struct VertexInput
+{
+	#include "common/vertexinput.hlsl"
+};
+
+struct PixelInput
+{
+	#include "common/pixelinput.hlsl"
+};
+
+VS
+{
+	#include "common/vertex.hlsl"
+
+	PixelInput MainVs( VertexInput v )
+	{
+		return FinalizeVertex( ProcessVertex( v ) );
+	}
+}
+
+PS
+{
+	RenderState( BlendEnable, true );
+	RenderState( SrcBlend, DEST_COLOR );
+	RenderState( DstBlend, ZERO );
+	RenderState( DepthWriteEnable, false );
+	RenderState( CullMode, NONE );
+
+	#include "common/pixel.hlsl"
+
+	SamplerState g_sShadow < Filter( ANISO ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+	CreateInputTexture2D( Shadow, Srgb, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
+	Texture2D g_tShadow < Channel( RGBA, Box( Shadow ), Srgb ); OutputFormat( DXT5 ); SrgbRead( True ); >;
+
+	float4 MainPs( PixelInput i ) : SV_Target0
+	{
+		return float4( Tex2DS( g_tShadow, g_sShadow, i.vTextureCoords.xy ).rgb, 1 );
+	}
+}

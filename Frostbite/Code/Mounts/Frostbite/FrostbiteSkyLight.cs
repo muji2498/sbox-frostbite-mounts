@@ -1,0 +1,109 @@
+using System;
+using System.Linq;
+using Frostbite.Levels;
+
+namespace FrostbiteMounts;
+
+/// <summary>
+/// The light a photometric level's sky gives, taken from the sky it draws: its Enlighten sky box is only as true as the level's
+/// own bake needed it to be, so it counts only where it's the brighter, as round an interior.
+/// </summary>
+sealed class FrostbiteSkyLight
+{
+	// Elevations the sky is averaged along.
+	const int RowCount = 8;
+
+	// The sky's light by elevation, zenith first, and what the ground sends back.
+	public Vector3[] Rows { get; private init; }
+	public Vector3 Ground { get; private init; }
+
+	// The light of a uniform sky that lights a surface facing up as this one does.
+	public Vector3 Sky { get; private init; }
+
+	// The sky gradient's light at the horizon, which distant things fade to; null where the fog has its own colour.
+	public Vector3? Fog { get; private init; }
+
+	/// <summary>
+	/// Null where the environment's lights aren't in physical units.
+	/// </summary>
+	public static FrostbiteSkyLight Of( FrostbiteGameMount host, LevelEnvironment environment )
+	{
+		if ( !environment.Photometric ) return null;
+
+		var rows = environment.PanoramicTexture is { } name && host.LoadTexture( name ) is { IsValid: true } panorama
+			? ReadRows( panorama, new Vector2( environment.PanoramicUV.z, environment.PanoramicUV.w ), environment.SkyBrightness ) : null;
+		var sky = rows is null ? Vector3.Zero : Irradiance( rows );
+
+		var ground = Vector3.Zero;
+		if ( environment.HasSkyBox )
+		{
+			// Its even sky only: its discs are beams for the bake, such as one through a hangar's mouth, not light from all round.
+			var box = environment.SkyBoxSkyColor;
+			if ( rows is null || Luminance( box ) > Luminance( sky ) )
+			{
+				sky = box;
+				rows = Enumerable.Repeat( box, RowCount ).ToArray();
+			}
+			ground = environment.SkyBoxGroundColor;
+		}
+		float facing = MathF.Max( MathF.Sin( environment.SunRotationY * MathF.PI / 180f ), 0 );
+		var bounce = (environment.SunColor * facing + sky) * environment.GroundAlbedo;
+		if ( Luminance( bounce ) > Luminance( ground ) ) ground = bounce;
+
+		Vector3? fog = null;
+		if ( environment.FogEnabled && environment.FogFromGradient && environment.SkyGradientTexture is { } gradientName
+			&& host.LoadTexture( gradientName ) is { IsValid: true } gradient && ReadRow( gradient, 0.5f ) is { } horizon )
+			fog = horizon * environment.SkyBrightness;
+
+		return new FrostbiteSkyLight { Rows = rows ?? new Vector3[RowCount], Sky = sky, Ground = ground, Fog = fog };
+	}
+
+	// The panorama's mean along each elevation, as bright as the sky draws it. Null when it can't be read back.
+	public static Vector3[] ReadRows( Texture panorama, Vector2 window, float brightness )
+	{
+		var rows = new Vector3[RowCount];
+		for ( int i = 0; i < rows.Length; i++ )
+		{
+			// As the sky shader maps it: elevations, 1 straight up and 0 the horizon, run down the panorama from the window's highest.
+			float elevation = 1 - (i + 0.5f) / rows.Length;
+			if ( ReadRow( panorama, (window.y - elevation) / MathF.Max( window.y - window.x, 1e-4f ) ) is not { } mean ) return null;
+			rows[i] = mean * brightness;
+		}
+		return rows;
+	}
+
+	// The sky looking along direction, the horizon's below it.
+	public static Vector3 Toward( Vector3[] rows, Vector3 direction )
+	{
+		float down = MathF.Acos( Math.Clamp( direction.z, 0, 1 ) ) / (MathF.PI / 2);
+		return rows[Math.Min( (int)(down * rows.Length), rows.Length - 1 )];
+	}
+
+	// What the sky gives a surface facing up, as the uniform sky that would give the same: its rows weighted by cos sin.
+	public static Vector3 Irradiance( Vector3[] rows )
+	{
+		Vector3 sum = Vector3.Zero;
+		float weight = 0;
+		for ( int i = 0; i < rows.Length; i++ )
+		{
+			float theta = (i + 0.5f) / rows.Length * MathF.PI / 2;
+			float w = MathF.Cos( theta ) * MathF.Sin( theta );
+			sum += rows[i] * w;
+			weight += w;
+		}
+		return sum / weight;
+	}
+
+	static Vector3? ReadRow( Texture texture, float v )
+	{
+		var line = new float[texture.Width * 4];
+		int y = Math.Min( (int)(Math.Clamp( v, 0, 1 ) * texture.Height), texture.Height - 1 );
+		try { texture.GetPixels<float>( (0, y, texture.Width, 1), 0, 0, line.AsSpan(), ImageFormat.RGBA32323232F, (texture.Width, 1) ); }
+		catch ( Exception ) { return null; }
+		var sum = Vector3.Zero;
+		for ( int x = 0; x < texture.Width; x++ ) sum += new Vector3( line[x * 4], line[x * 4 + 1], line[x * 4 + 2] );
+		return sum / texture.Width;
+	}
+
+	static float Luminance( Vector3 c ) => c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f;
+}
