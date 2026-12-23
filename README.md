@@ -155,5 +155,6 @@ Knowledge of Frostbite's file formats comes from [FrostyToolsuite](https://githu
 
 ## License
 
-[MIT](LICENSE). Code from other projects is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The games' own content
-isn't covered: it belongs to its owners.
+Copyright (C) 2026 Muj. Licensed under the [GNU General Public License, version 3](LICENSE): anything built on this code and
+distributed has to come with its source, under the same license. Code from other projects is listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The games' own content isn't covered: it belongs to its owners.
