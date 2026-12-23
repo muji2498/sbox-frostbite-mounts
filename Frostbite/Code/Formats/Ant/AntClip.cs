@@ -42,7 +42,7 @@ public sealed class AntClip
 }
 
 /// <summary>
-/// Decodes ANT animation assets (Frame, Raw and DCT codecs).
+/// Decodes ANT animation assets (Frame, Raw, DCT, Curve and Vbr codecs).
 /// </summary>
 public static class AntDecoder
 {
@@ -56,6 +56,10 @@ public static class AntDecoder
 			case "RawAnimationAsset": DecodeRaw( anim, channels, clip ); break;
 			case "DctAnimationAsset": DecodeDct( anim, channels, clip ); break;
 			case "CurveAnimationAsset": DecodeCurve( anim, channels, clip ); break;
+			case "VbrAnimationAsset" when VbrChannels.Read( anim ) is { } vbr:
+				clip.KeyTimes = vbr.KeyTimes;
+				Assign( clip, channels, vbr.KeyTimes.Length, vbr.Rotations, vbr.Vectors, vbr.Value );
+				break;
 			default: return null;
 		}
 		return clip;

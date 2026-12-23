@@ -94,8 +94,7 @@ NPC wearing the kit's own body, rigged onto the citizen skeleton (`Mounts/Bf4/Ci
   Battlefront II's campaign isn't loaded.
 - **NPCs** - Battlefield 4 only.
 - **Materials** - ones whose textures the game's data doesn't give are matched by name, and can pick the wrong texture.
-- **Anims** - Vbr-compressed clips aren't decoded, and of the games' third person body animation only Battlefront II's combat
-  rolls are used.
+- **Anims** - of the games' third person body animation only Battlefront II's combat rolls are used.
 - **Weapons** - guns only have the optics they come with, and aiming doesn't slow the player. Guided missiles fly straight,
   the XM25 has no airburst, and the M320 only fires HE.
 - **Sounds** - EALayer3 isn't decoded, and guns have no distance or indoor variants.
@@ -151,7 +150,8 @@ It targets .NET 11. [docs/file-formats.md](docs/file-formats.md#frostbiteexplore
 
 ## Credits
 
-Knowledge of Frostbite's file formats comes from [FrostyToolsuite](https://github.com/CadeEvs/FrostyToolsuite).
+Knowledge of Frostbite's file formats comes from [FrostyToolsuite](https://github.com/CadeEvs/FrostyToolsuite), and of
+Vbr-compressed animation from [Rime](https://github.com/ModdersLink/Rime).
 
 ## License
 

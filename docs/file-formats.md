@@ -18,7 +18,7 @@ Frostbite/                     s&box project (open frostbite.sbproj in the edito
       FileSystem/              what both data layouts share: CAS archives, bundles, delta patches
       Ebx/                     self-describing EBX v2/v4 reader
       Resources/               MeshSet and texture models (and the readers' shared parts), vertex decoding, shader blocks, skeletons
-      Ant/                     ANT animation banks, clip decoding (Frame/Raw/DCT/Curve), posing a skeleton
+      Ant/                     ANT animation banks, clip decoding (Frame/Raw/DCT/Curve/Vbr), posing a skeleton
       Audio/                   EA SNR/SNS decoding, sound waves, sound patch (audio graph) evaluation, weapon sound mixing
       Levels/                  level reader: placed meshes, visual environment, lamps, logic, doors, destruction, capture points, combat areas, spawn points; terrain
       Effects/                 particle effect emitters
