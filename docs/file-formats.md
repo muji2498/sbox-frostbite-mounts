@@ -18,7 +18,7 @@ Frostbite/                     s&box project (open frostbite.sbproj in the edito
       FileSystem/              what both data layouts share: CAS archives, bundles, delta patches
       Ebx/                     self-describing EBX v2/v4 reader
       Resources/               MeshSet and texture models (and the readers' shared parts), vertex decoding, shader blocks, skeletons
-      Ant/                     ANT animation banks, clip decoding (Frame/Raw/DCT/Curve), posing a skeleton
+      Ant/                     ANT animation banks, clip decoding (Frame/Raw/DCT/Curve/Vbr), posing a skeleton
       Audio/                   EA SNR/SNS decoding, sound waves, sound patch (audio graph) evaluation, weapon sound mixing
       Levels/                  level reader: placed meshes, visual environment, lamps, logic, doors, destruction, capture points, combat areas, spawn points; terrain
       Effects/                 particle effect emitters
@@ -73,6 +73,7 @@ dotnet run -c Release -- --game bf4 meshall 500        # validate 500 random mes
 dotnet run -c Release -- --game swbf2 weapons          # list SWBF2 weapon stats (also works with --game bf4)
 dotnet run -c Release -- --game bf4 levellist          # every level with its name id and loading screens
 dotnet run -c Release -- --game bf4 terrainall         # every level's terrain: tile width, tiles placed, patches
+dotnet run -c Release -- --game bf4 terrainground <level> [out.png x z metres]  # a terrain's layers checked against the game's shaders, and a picture of it from above
 dotnet run -c Release -- --game bf4 sbpatch <sb> [i]   # rebuild one delta-patched bundle and check its sizes
 dotnet run -c Release -- --game bf4 translate <level> [mesh]  # translate a level's pixel shaders, check them and count what fails by cause (HLSL=1 prints them)
 dotnet run -c Release -- --game swbf2 programs <level> [filter]  # the same for a level of either game, through the shared materials

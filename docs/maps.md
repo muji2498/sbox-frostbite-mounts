@@ -143,18 +143,27 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   every spawn on a level without conquest. Other modes park some of theirs until the game moves them (rush's bases
   sit under Operation Locker's mountain, deathmatch's float off the map).
 - **Terrain** - the layer's `TerrainEntityData` names the `TerrainData`, whose streaming tree
-  (`Formats/Levels/TerrainReader.cs`) lists the height tiles as (size, chunk guid) records: 133 x 133 u16 heights
-  (128 cells, 2 border samples before and 3 after, so neighbours share 5), padded to 37,759 bytes, then masks; or four
-  children packed together after their parent. SWBF2 also stores tiles inside the tree itself, 137 samples wide. Some terrains (Silk Road, Final Stand's `xp4_subbase`) use 69 x 69
-  tiles (64 cells); the width isn't read from the data, so tiles are placed at each width and the one that places
-  the most wins. Heights are fractions of the terrain's height range (a float at 0x2F
-  of the tree: 1024 or 2048 m). The table's node flags aren't decoded, so each tile is placed from its data: LODs
-  are point sampled (every second sample of a child is its parent's) and neighbours' shared borders are identical.
-  Walking those links places every tile; the result spans the level's `WorldSizeXZ`. Trees stand within 0.1-0.4 m of
-  it on Zavod 311, Golmud Railway, Lancang Dam, Paracel Storm and Dawnbreaker. It's one model per level
+  (`Formats/Levels/TerrainTree.cs`) holds a quadtree for each of the terrain's rasters: heights, layer masks, colours,
+  materials and destruction depth. The height tree's header gives its tiles' width in samples, the border they share with
+  their neighbours and the height that the greatest u16 stands for; each of its nodes gives a tile's box, whether its
+  samples of 0 are holes, and whether its heights are there in the tree or streamed. Tiles are 133 samples wide on most
+  Battlefield 4 maps and 137 on most of Battlefront II's, but 69, 261 and 265 are used too. After the rasters come the
+  streamed nodes, in the same quadtree: a chunk with the node's own tile, and for some another with the four below it, the
+  last quadrant's first. A chunk's heights come before its masks and colours, so only the height tree is needed to read
+  them. The finest tile at each spot becomes the ground (`Formats/Levels/TerrainReader.cs`). It's one model per level
   (`{level}_terrain`, registered like the meshes so scenes reference it by path), a mesh per square km with mesh
-  collision, holes where the heights leave them, and short skirts to hide cracks where resolutions meet. Its texture is
-  the one its layers use most, with another on steep ground.
+  collision, holes where the heights leave them, and short skirts to hide cracks where resolutions meet.
+- **Terrain layers** (Battlefield 4) - the terrain's ground is up to 13 layers (grass, gravel, asphalt...) laid over one
+  another, each as far as its mask says. The mask tree gives each of its squares the layers in it, and for those that don't
+  fill it a tile of bytes; a layer marked as finest there goes for the squares below too, which leave it out. The colour
+  tree is a tint laid over them all. `Formats/Levels/TerrainLayerMap.cs` packs both into atlases with an index the pixel
+  shader finds a place in the world by. The game has a compiled shader for each set of layers that meet somewhere
+  (`TerrainLayerCombinationsResource` lists them): one that draws their look into a virtual texture, and for most another
+  that adds detail within some metres of the camera. A layer looks the same in every shader it's in, so each is taken out
+  of one (`Formats/Dxbc/TerrainLayerPass.cs`, `Formats/Levels/TerrainLayers.cs`) and a level's are written out as a single
+  HLSL program (`Formats/Levels/TerrainProgram.cs`, over `frostbite_terrain.hlsl`), which draws them from the top down and
+  stops where nothing under shows. It's compiled ahead of the level's other shaders; until then, and on Battlefront II,
+  whose terrain shaders aren't read, the ground has the texture its layers use most, with another on steep ground.
 - **Menu name and thumbnail** - the level's description (`{level}/description_win32`) names it by string id
   (`ID_M_LEVELNAME_MP_SIEGE`), looked up in the game's English text (`Formats/Localization.cs`: `localization/fs_us_loc`,
   an `FsUITextDatabase` whose binary chunk lists (id hash, offset) pairs and byte strings, the hash being
@@ -164,6 +173,6 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   the event's quick match image. Both show in the main menu's map picker. Battlefront II has no picture of any map, so
   its maps are listed without one.
 
-Not read yet: the terrain's layer masks (which blend its textures tile by tile), Enlighten's baked lighting, and vehicles
-beyond their models, which can't be driven. Materials in neither a mesh variation nor the shader database fall back to name
+Not read yet: the layer masks of Battlefront II's terrain, Enlighten's baked lighting, and vehicles beyond their models,
+which can't be driven. Materials in neither a mesh variation nor the shader database fall back to name
 matching and can pick a window atlas or glass mask.

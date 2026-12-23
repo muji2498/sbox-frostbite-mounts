@@ -83,6 +83,7 @@ static partial class Program
         if (mode == "assetframe") { RunAssetFrame(db, args[1], int.Parse(args[2]), args[3]); return; }
         if (mode == "atlaslayouts") { RunAtlasLayouts(db, args[1]); return; }
         if (mode == "surfaces") { RunSurfaces(db, args[1]); return; }
+        if (mode == "terrainground") { RunTerrainGround(db, args[1], null, args.Length > 2 ? args[2] : null, args.Length > 3 ? float.Parse(args[3]) : 0, args.Length > 4 ? float.Parse(args[4]) : 0, args.Length > 5 ? float.Parse(args[5]) : 512); return; }
         if (mode == "terrblocks") { RunTerrBlocks(db, args[1]); return; }
         if (mode == "treespikes") { RunTreeSpikes(db, args[1]); return; }
         if (mode == "exposure") { RunExposure(db, args[1]); return; }

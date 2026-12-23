@@ -122,6 +122,11 @@ static class FrostbiteTerrain
 		var mins = new Vector3( float.MaxValue );
 		var maxs = new Vector3( float.MinValue );
 
+		// The patches skirts can hang beside: those that reach this cell's.
+		float lowX = patches.Min( p => p.X ) - 1, highX = patches.Max( p => p.X + p.Size ) + 1;
+		float lowZ = patches.Min( p => p.Z ) - 1, highZ = patches.Max( p => p.Z + p.Size ) + 1;
+		drawn = drawn.Where( p => p.X < highX && p.X + p.Size > lowX && p.Z < highZ && p.Z + p.Size > lowZ ).ToList();
+
 		foreach ( var coarse in patches.Select( p => Coarsen( p, CollisionSpacing ) ) )
 		{
 			int n = coarse.Samples, collisionFirst = collisionPoints.Count;

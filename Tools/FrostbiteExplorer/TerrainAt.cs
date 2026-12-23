@@ -9,7 +9,7 @@ static partial class Program
     static void RunTerrainAt(AssetDatabase db, string level, string[] points)
     {
         var lr = Frostbite.Levels.LevelReader.Read(db, level);
-        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, lr.WorldSize);
+        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain);
         Console.WriteLine($"{lr.Terrain}: {patches.Count} patches, offset {lr.TerrainTransform.Translation}");
         foreach (var p in points)
         {
@@ -29,7 +29,7 @@ static partial class Program
     static void RunTerrainDepths(AssetDatabase db, string level)
     {
         var lr = Frostbite.Levels.LevelReader.Read(db, level);
-        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, lr.WorldSize, out var report);
+        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, out var report);
         Console.WriteLine(report);
         foreach (var g in patches.GroupBy(p => p.Size).OrderBy(g => g.Key))
             Console.WriteLine($"{g.Key,6} m: {g.Count()} patches, x {g.Min(p => p.X):0}..{g.Max(p => p.X + p.Size):0}, z {g.Min(p => p.Z):0}..{g.Max(p => p.Z + p.Size):0}, samples {g.First().Samples}");
@@ -42,7 +42,7 @@ static partial class Program
     static void RunTerrainFit(AssetDatabase db, string level)
     {
         var lr = Frostbite.Levels.LevelReader.Read(db, level);
-        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, lr.WorldSize);
+        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain);
         var trees = lr.Meshes.Where(m => m.Mesh.Contains("vegetation/") && !m.Mesh.Contains("ivy") && !m.Mesh.Contains("hanging")).Select(m => m.Transform.Translation).ToList();
         var rows = new List<(Frostbite.Levels.TerrainPatch P, float Err)>();
         foreach (var t in trees)
@@ -92,7 +92,7 @@ static partial class Program
     static void RunTerrainShift(AssetDatabase db, string level)
     {
         var lr = Frostbite.Levels.LevelReader.Read(db, level);
-        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, lr.WorldSize);
+        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain);
         var trees = lr.Meshes.Where(m => m.Mesh.Contains("vegetation/")).Select(m => m.Transform.Translation).ToList();
         float H(float x, float z)
         {
@@ -142,7 +142,7 @@ static partial class Program
     static void RunTerrainSwap(AssetDatabase db, string level)
     {
         var lr = Frostbite.Levels.LevelReader.Read(db, level);
-        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, lr.WorldSize);
+        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain);
         var trees = lr.Meshes.Where(m => m.Mesh.Contains("vegetation/")).Select(m => m.Transform.Translation).ToList();
         Frostbite.Levels.TerrainPatch At(float x, float z) => patches.Where(p => x >= p.X && x < p.X + p.Size && z >= p.Z && z < p.Z + p.Size).OrderBy(p => p.Size).FirstOrDefault();
         float Sample(Frostbite.Levels.TerrainPatch p, float u, float v, int rot)
@@ -169,7 +169,7 @@ static partial class Program
     static void RunTerrainMap(AssetDatabase db, string level, string path, float half)
     {
         var lr = Frostbite.Levels.LevelReader.Read(db, level);
-        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, lr.WorldSize);
+        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain);
         int N = 768; var img = new byte[N * N];
         float lo = 20, hi = 80;
         foreach (var p in patches)
@@ -221,7 +221,7 @@ static partial class Program
     static void RunTerrainScale(AssetDatabase db, string level)
     {
         var lr = Frostbite.Levels.LevelReader.Read(db, level);
-        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, lr.WorldSize);
+        var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain);
         var trees = lr.Meshes.Where(m => m.Mesh.Contains("vegetation/")).Select(m => m.Transform.Translation).ToList();
         float H(float x, float z)
         {
@@ -254,8 +254,8 @@ static partial class Program
                 var lr = Frostbite.Levels.LevelReader.Read(db, level);
                 if (lr.Terrain == null) continue;
                 var tree = db.GetResData(db.ResByRid[(ulong)db.GetPartition(lr.Terrain).Root["TerrainStreamingTreeResource"]]);
-                Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, lr.WorldSize, out var report);
-                var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, lr.WorldSize);
+                Frostbite.Levels.TerrainReader.Read(db, lr.Terrain, out var report);
+                var patches = Frostbite.Levels.TerrainReader.Read(db, lr.Terrain);
                 var trees = lr.Meshes.Where(m => m.Mesh.Contains("vegetation/")).Select(m => m.Transform.Translation).ToList();
                 float H(float x, float z)
                 {

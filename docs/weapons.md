@@ -31,11 +31,10 @@ Holding the secondary attack aims down sights (`FrostbiteCombatWeapon`), from th
 (`SoldierWeaponData.AimingController`, e.g. `aim_default_ironsight`): its zoom levels give the hip and aimed field of view
 (55 -> 42 degrees for iron sights, applied as a ratio of view tangents to the player's own FOV), the look speed (halved)
 and the pose and FOV transition times. The view model plays the gun's `zoomInOut` clip up onto the sights (cut where the
-gun arrives and fitted to the zoom time), holds its `ZoomPose`, fires with the hip fire laid over that pose (the bank's
-`zoomFire` where it decodes), works a sniper's bolt with `ZoomBoltAction`, and drops with `ZoomOut`. The cone shrinks to
+gun arrives and fitted to the zoom time), holds its `ZoomPose`, fires with the bank's `zoomFire` (else the hip
+fire laid over that pose), works a sniper's bolt with `ZoomBoltAction`, and drops with `ZoomOut`. The cone shrinks to
 the gun sway's aimed cone (`Stand.Zoom`) and the crosshair hides. Reloading drops the aim. Not modelled: the aimed move
-speed, optics other than what a gun comes with (guns come with their iron sights), and the pistols' zoom clips
-(Vbr-compressed; they crossfade into their `ZoomPose` instead).
+speed, and optics other than what a gun comes with (guns come with their iron sights).
 
 What a gun comes with is keyed to its own unlock asset (`{folder}/u_{x}`, matched by instance guid): its blueprint's
 `WeaponModifierData` for that unlock apply as issued. That's how the battle pickup snipers get their scopes: the
@@ -58,9 +57,10 @@ gun's own 3p `Reload_NoAddon_Stand` clip: the magazine comes out and goes back i
 
 ANT support (`Formats/Ant`): GenericData banks (reflection + data sections), the level animation set that maps clips to
 skeleton channels (including the root motion delta layout third person hierarchies start with), and the Frame, Raw,
-DCT and Curve codecs, full and additive. Vbr-compressed clips (rare) aren't decoded; those fall back to procedural
-motion. Of the games' third person body animation only Battlefront II's combat rolls are used, and the rest of BF4's state
-machine (sprint transitions, stances) isn't, so **Anims** is ⚠️ in the [support table](../README.md#supported-games).
+DCT, Curve and Vbr codecs, full and additive. Some of Battlefront II's Vbr clips with over 256 values in their palette
+aren't laid out as their header says, and aren't decoded. Of the games' third person body animation only Battlefront
+II's combat rolls are used, and the rest of BF4's state machine (sprint transitions, stances) isn't, so **Anims** is ⚠️
+in the [support table](../README.md#supported-games).
 
 ## Launchers
 

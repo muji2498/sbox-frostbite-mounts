@@ -85,8 +85,10 @@ sealed class ViewModelLoader( Swbf2WeaponInfo info ) : ResourceLoader<Mount>
 			foreach ( var (chooserName, controllers) in picked )
 			{
 				if ( clips.ContainsKey( name ) || !chooser( chooserName ) ) continue;
-				// A chooser also reaches the poses its clip is blended against: those aren't what it plays.
-				foreach ( var controller in controllers.Where( c => c.Name is { } n && !n.Contains( "(Subtractive)" ) && !(n.EndsWith( "_Pose", StringComparison.Ordinal ) && name != "IdlePose") ) )
+				// A chooser also reaches the poses its clip is blended against: those aren't what it plays. A quick variant only holds
+				// the clip's end.
+				foreach ( var controller in controllers.Where( c => c.Name is { } n && !n.Contains( "(Subtractive)" ) && !(n.EndsWith( "_Pose", StringComparison.Ordinal ) && name != "IdlePose") )
+					.OrderBy( c => c.Name.EndsWith( "Quick", StringComparison.Ordinal ) ) )
 				{
 					AntClip clip;
 					try { clip = library.Decode( controller ); }

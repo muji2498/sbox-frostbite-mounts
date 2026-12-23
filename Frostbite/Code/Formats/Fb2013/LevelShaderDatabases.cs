@@ -117,6 +117,18 @@ public sealed class LevelShaderDatabases
 		return null;
 	}
 
+	// The pass that draws a set of a terrain's layers: into what its ground is drawn from, or over that close to the camera.
+	public SurfacePass TerrainPass( string shaderName, bool near )
+	{
+		uint hash = ShaderDatabase.Hash( shaderName );
+		lock ( _lock )
+		{
+			foreach ( var database in _databases.Values )
+				if ( database is not null && (near ? database.Passes : database.Grounds).TryGetValue( hash, out var pass ) ) return pass;
+		}
+		return null;
+	}
+
 	string[] _levels;
 
 	// The level whose folder a mesh is in, if any.

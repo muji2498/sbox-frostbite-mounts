@@ -275,10 +275,9 @@ public sealed class AntLibrary
 		var index = dofMap?["IndexData"] as byte[];
 		if ( index is null ) return slots;
 
-		// A slot is a byte, or two once the rig has more than 255 slots (high byte first).
-		int stored = anim.Get( "NumRotations", 0 ) + anim.Get( "NumVectors", 0 ) + anim.Get( "NumFloats", 0 );
-		bool wide = slots.Count > 256 && stored > 0 && index.Length == stored * 2;
-		var ids = wide ? Enumerable.Range( 0, stored ).Select( k => (index[2 * k] << 8) | index[2 * k + 1] ) : index.Select( b => (int)b );
+		// Slots are stored in as many bytes as the storage type says: one, or two (high byte first) for rigs with more than 256.
+		bool wide = dofMap.Get( "StorageType", 1 ) == 2;
+		var ids = wide ? Enumerable.Range( 0, index.Length / 2 ).Select( k => (index[2 * k] << 8) | index[2 * k + 1] ) : index.Select( b => (int)b );
 		var channels = new List<(string, AntChannelKind)>( index.Length );
 		foreach ( var i in ids )
 			channels.Add( i < slots.Count ? slots[i] : ($"dof_{i}", AntChannelKind.Other) );

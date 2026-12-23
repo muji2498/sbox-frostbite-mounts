@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using Frostbite.Levels;
 
 namespace FrostbiteMounts;
@@ -10,20 +11,20 @@ namespace FrostbiteMounts;
 sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<FrostbiteGameMount>
 {
 	public static string NameOf( string levelName ) => levelName + "_terrain";
-	internal static readonly ConcurrentDictionary<(string Mount, string Level), (string Terrain, float WorldSize)> Known = new();
+	internal static readonly ConcurrentDictionary<(string Mount, string Level), string> Known = new();
 
 	// Terrain read and shaped on another thread while the level's meshes load, taken by the terrain's load.
-	static readonly ConcurrentDictionary<(string Mount, string Level), System.Threading.Tasks.Task<System.Collections.Generic.List<FrostbiteTerrain.Cell>>> Reading = new();
+	static readonly ConcurrentDictionary<(string Mount, string Level), System.Threading.Tasks.Task<List<FrostbiteTerrain.Cell>>> Reading = new();
 
 	/// <summary>Starts reading a level's terrain on a worker thread, for its model's load to take.</summary>
-	internal static void ReadAhead( string mount, string levelName, Frostbite.AssetDatabase db, string terrain, float worldSize )
+	internal static void ReadAhead( string mount, string levelName, Frostbite.AssetDatabase db, string terrain )
 	{
 		// Handed over by the worker itself: the engine's own task comes back through the main thread, which waits on it.
-		var read = new System.Threading.Tasks.TaskCompletionSource<System.Collections.Generic.List<FrostbiteTerrain.Cell>>();
+		var read = new System.Threading.Tasks.TaskCompletionSource<List<FrostbiteTerrain.Cell>>();
 		Reading[(mount, levelName)] = read.Task;
 		_ = GameTask.RunInThreadAsync( () =>
 		{
-			try { read.SetResult( FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain, worldSize ) ) ); }
+			try { read.SetResult( FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain ) ) ); }
 			catch ( Exception e ) { read.SetException( e ); }
 		} );
 	}
@@ -37,16 +38,13 @@ sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<Frostbi
 
 		try
 		{
-			if ( !Known.TryGetValue( (Host.Ident, levelName), out var known ) )
-			{
-				var level = LevelReader.Read( db, levelName );
-				Known[(Host.Ident, levelName)] = known = (level.Terrain, level.WorldSize);
-			}
-			if ( known.Terrain is null ) return Model.Error;
+			if ( !Known.TryGetValue( (Host.Ident, levelName), out var terrain ) )
+				Known[(Host.Ident, levelName)] = terrain = LevelReader.Read( db, levelName ).Terrain;
+			if ( terrain is null ) return Model.Error;
 
 			var cells = Reading.TryRemove( (Host.Ident, levelName), out var reading ) ? reading.Result
-				: FrostbiteTerrain.Geometry( TerrainReader.Read( db, known.Terrain, known.WorldSize ) );
-			return FrostbiteTerrain.Build( NameOf( levelName ), cells, Material( known.Terrain ) ) ?? Model.Error;
+				: FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain ) );
+			return FrostbiteTerrain.Build( NameOf( levelName ), cells, Material( terrain ) ) ?? Model.Error;
 		}
 		catch ( Exception e )
 		{
@@ -92,7 +90,52 @@ sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<Frostbi
 			material.Set( "g_tSteepNormal", steepNormal?.Texture ?? Texture.Create( 1, 1 ).WithData( new byte[] { 128, 128, 255, 255 } ).Finish() );
 			material.Set( "g_flSteepNormalInAlphaGreen", steepNormal?.AlphaGreen == true ? 1f : 0f );
 		}
+		ListProgram( material, terrain );
 		return material;
+	}
+
+	// Has the ground drawn with its layers blended once their program is compiled. Until then, and where they aren't read, those two textures
+	// stand for them.
+	void ListProgram( Material material, string terrain )
+	{
+		var (host, level) = (Host, levelName);
+		TerrainLayerMap map = null;
+		FrostbiteShaderPrograms.Add( host.Ident, material, FrostbiteMaterials.ShaderPath, () => (null, () =>
+		{
+			if ( TerrainReader.Ground( host.Database, terrain, level ) is not { } ground ) return null;
+			map = ground.Map;
+			Log.Trace( $"{host.Title} {level}: {map.Layers.Length} terrain layers, {ground.Program.Textures.Length} textures" );
+			return ground.Program;
+		}), ( to, textures ) => SetGround( to, map, textures ) );
+	}
+
+	// What frostbite_terrain.hlsl reads.
+	static void SetGround( Material material, TerrainLayerMap map, Texture[] textures )
+	{
+		const int IndexWidth = 1024;
+		var index = new byte[(map.Index.Length + IndexWidth - 1) / IndexWidth * IndexWidth * sizeof( uint )];
+		Buffer.BlockCopy( map.Index, 0, index, 0, map.Index.Length * sizeof( uint ) );
+		material.Set( "g_tTerrainIndex", Texture.Create( IndexWidth, index.Length / IndexWidth / sizeof( uint ), ImageFormat.RGBA8888 ).WithStaticUsage().WithData( index ).Finish() );
+		if ( map.Masks is { } masks )
+		{
+			material.Set( "g_tTerrainMasks", Texture.Create( masks.Width, masks.Height, ImageFormat.I8 ).WithStaticUsage().WithData( masks.Data ).Finish() );
+			material.Set( "g_vTerrainMaskPages", new Vector4( masks.Across, masks.Page, masks.Border, 0 ) );
+		}
+		if ( map.Colors is { } colors )
+		{
+			material.Set( "g_tTerrainColors", Texture.Create( colors.Width, colors.Height, ImageFormat.DXT1 ).WithStaticUsage().WithData( colors.Data ).Finish() );
+			material.Set( "g_vTerrainColorPages", new Vector4( colors.Across, colors.Page, colors.Border, 0 ) );
+		}
+		material.Set( "g_vTerrainArea", new Vector4( map.Area.X, map.Area.Z, map.Area.Size, map.CoarseSide ) );
+		material.Set( "g_vTerrainColorArea", new Vector4( map.ColorArea.X, map.ColorArea.Z, map.ColorArea.Size, map.ColorSide ) );
+		material.Set( "g_vTerrainIndex", new Vector4( map.FineSide, map.Layers.Length, map.RowsAt, map.ColorsAt ) );
+
+		// Read by their places in the bindless table; the material keeps the textures themselves too, so they stay loaded.
+		for ( int i = 0; i < textures.Length; i++ ) material.Set( $"g_tTerrain{i}", textures[i] );
+		float Place( int slot ) => slot < textures.Length ? textures[slot].Index : 0;
+		for ( int i = 0; i < TerrainProgram.MaxTextures; i += 4 )
+			material.Set( $"g_vTerrainTextures{i / 4}", new Vector4( Place( i ), Place( i + 1 ), Place( i + 2 ), Place( i + 3 ) ) );
+		material.Set( "g_flSteep", 0f );
 	}
 
 	(Texture Texture, bool AlphaGreen)? Normal( string name )

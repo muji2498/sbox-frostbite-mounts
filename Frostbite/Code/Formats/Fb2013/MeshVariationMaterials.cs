@@ -26,6 +26,7 @@ public sealed class MeshVariationMaterials : IMaterialSource
 	public bool ReadsShaderGraphs => true;
 	public void LoadShaders( AssetDatabase db, string level ) => LevelShaderDatabases.Of( db ).LoadLevel( level );
 	public IEnumerable<string> ShaderTextures( AssetDatabase db, string shader ) => LevelShaderDatabases.Of( db ).ShaderTextures( shader, withShared: true );
+	public SurfacePass TerrainPass( AssetDatabase db, string shader, bool near ) => LevelShaderDatabases.Of( db ).TerrainPass( shader, near );
 	public EbxObject DrawnMaterial( AssetDatabase db, string meshName, int materialId, uint variation = 0 ) => MeshVariationIndex.DrawnMaterial( db, meshName, materialId, variation );
 
 	public bool Redraws( AssetDatabase db, string levelFolder, string meshName, uint variation )
