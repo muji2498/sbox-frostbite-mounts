@@ -10,20 +10,20 @@ namespace FrostbiteMounts;
 sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<FrostbiteGameMount>
 {
 	public static string NameOf( string levelName ) => levelName + "_terrain";
-	internal static readonly ConcurrentDictionary<(string Mount, string Level), (string Terrain, float WorldSize)> Known = new();
+	internal static readonly ConcurrentDictionary<(string Mount, string Level), string> Known = new();
 
 	// Terrain read and shaped on another thread while the level's meshes load, taken by the terrain's load.
 	static readonly ConcurrentDictionary<(string Mount, string Level), System.Threading.Tasks.Task<System.Collections.Generic.List<FrostbiteTerrain.Cell>>> Reading = new();
 
 	/// <summary>Starts reading a level's terrain on a worker thread, for its model's load to take.</summary>
-	internal static void ReadAhead( string mount, string levelName, Frostbite.AssetDatabase db, string terrain, float worldSize )
+	internal static void ReadAhead( string mount, string levelName, Frostbite.AssetDatabase db, string terrain )
 	{
 		// Handed over by the worker itself: the engine's own task comes back through the main thread, which waits on it.
 		var read = new System.Threading.Tasks.TaskCompletionSource<System.Collections.Generic.List<FrostbiteTerrain.Cell>>();
 		Reading[(mount, levelName)] = read.Task;
 		_ = GameTask.RunInThreadAsync( () =>
 		{
-			try { read.SetResult( FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain, worldSize ) ) ); }
+			try { read.SetResult( FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain ) ) ); }
 			catch ( Exception e ) { read.SetException( e ); }
 		} );
 	}
@@ -37,16 +37,13 @@ sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<Frostbi
 
 		try
 		{
-			if ( !Known.TryGetValue( (Host.Ident, levelName), out var known ) )
-			{
-				var level = LevelReader.Read( db, levelName );
-				Known[(Host.Ident, levelName)] = known = (level.Terrain, level.WorldSize);
-			}
-			if ( known.Terrain is null ) return Model.Error;
+			if ( !Known.TryGetValue( (Host.Ident, levelName), out var terrain ) )
+				Known[(Host.Ident, levelName)] = terrain = LevelReader.Read( db, levelName ).Terrain;
+			if ( terrain is null ) return Model.Error;
 
 			var cells = Reading.TryRemove( (Host.Ident, levelName), out var reading ) ? reading.Result
-				: FrostbiteTerrain.Geometry( TerrainReader.Read( db, known.Terrain, known.WorldSize ) );
-			return FrostbiteTerrain.Build( NameOf( levelName ), cells, Material( known.Terrain ) ) ?? Model.Error;
+				: FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain ) );
+			return FrostbiteTerrain.Build( NameOf( levelName ), cells, Material( terrain ) ) ?? Model.Error;
 		}
 		catch ( Exception e )
 		{

@@ -73,7 +73,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		timer.Mark( "shaders" );
 
 		// The terrain is read, and the meshes' buffers and textures decoded, on worker threads while the meshes build.
-		if ( level.Terrain is not null ) FrostbiteTerrainLoader.ReadAhead( Host.Ident, levelName, db, level.Terrain, level.WorldSize );
+		if ( level.Terrain is not null ) FrostbiteTerrainLoader.ReadAhead( Host.Ident, levelName, db, level.Terrain );
 		db.PrefetchMeshes( level.Meshes.Select( m => m.Mesh ) );
 		timer.Mark( "prefetch" );
 		using var ahead = db.DecodeAhead( db.ReadsOfMeshes( level.Meshes.Select( m => m.Mesh ) ) );
@@ -287,7 +287,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		bool terrain = false;
 		if ( level.Terrain is not null )
 		{
-			FrostbiteTerrainLoader.Known[(Host.Ident, levelName)] = (level.Terrain, level.WorldSize);
+			FrostbiteTerrainLoader.Known[(Host.Ident, levelName)] = level.Terrain;
 			var model = Model.Load( $"mount://{Host.Ident}/{FrostbiteTerrainLoader.NameOf( levelName )}.vmdl" );
 			if ( model is { IsError: false } )
 			{

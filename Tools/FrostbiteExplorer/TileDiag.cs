@@ -48,7 +48,7 @@ static partial class Program
             {
                 var lr = LevelReader.Read(db, level);
                 if (lr.Terrain is null) { Console.WriteLine($"{level}: no terrain"); continue; }
-                var patches = TerrainReader.Read(db, lr.Terrain, lr.WorldSize, out var report);
+                var patches = TerrainReader.Read(db, lr.Terrain, out var report);
                 var surface = TerrainReader.SurfaceTextures(db, lr.Terrain, level); var (color, normal) = (surface.Color, surface.Normal);
                 long digest = 17; foreach (var p in patches) { digest = digest * 31 + p.X.GetHashCode() ^ p.Z.GetHashCode() ^ p.Size.GetHashCode(); foreach (var h in p.Heights) digest = digest * 31 + h.GetHashCode(); }
                 Console.WriteLine($"{level}: {report}; {patches.Count} patches; heights {(patches.Count > 0 ? $"{patches.Min(p => p.Heights.Min()):0.#}..{patches.Max(p => p.Heights.Max()):0.#}" : "-")}; digest {digest:X16}; ground {color} / {normal}");

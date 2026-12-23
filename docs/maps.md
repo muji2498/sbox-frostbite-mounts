@@ -143,15 +143,14 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   every spawn on a level without conquest. Other modes park some of theirs until the game moves them (rush's bases
   sit under Operation Locker's mountain, deathmatch's float off the map).
 - **Terrain** - the layer's `TerrainEntityData` names the `TerrainData`, whose streaming tree
-  (`Formats/Levels/TerrainReader.cs`) lists the height tiles as (size, chunk guid) records: 133 x 133 u16 heights
-  (128 cells, 2 border samples before and 3 after, so neighbours share 5), padded to 37,759 bytes, then masks; or four
-  children packed together after their parent. SWBF2 also stores tiles inside the tree itself, 137 samples wide. Some terrains (Silk Road, Final Stand's `xp4_subbase`) use 69 x 69
-  tiles (64 cells); the width isn't read from the data, so tiles are placed at each width and the one that places
-  the most wins. Heights are fractions of the terrain's height range (a float at 0x2F
-  of the tree: 1024 or 2048 m). The table's node flags aren't decoded, so each tile is placed from its data: LODs
-  are point sampled (every second sample of a child is its parent's) and neighbours' shared borders are identical.
-  Walking those links places every tile; the result spans the level's `WorldSizeXZ`. Trees stand within 0.1-0.4 m of
-  it on Zavod 311, Golmud Railway, Lancang Dam, Paracel Storm and Dawnbreaker. It's one model per level
+  (`Formats/Levels/TerrainTree.cs`) holds a quadtree for each of the terrain's rasters: heights, layer masks, colours,
+  materials and destruction depth. The height tree's header gives its tiles' width in samples, the border they share with
+  their neighbours and the height that the greatest u16 stands for; each of its nodes gives a tile's box, whether its
+  samples of 0 are holes, and whether its heights are there in the tree or streamed. Tiles are 133 samples wide on most
+  Battlefield 4 maps and 137 on most of Battlefront II's, but 69, 261 and 265 are used too. After the rasters come the
+  streamed nodes, in the same quadtree: a chunk with the node's own tile, and for some another with the four below it, the
+  last quadrant's first. A chunk's heights come before its masks and colours, so only the height tree is needed to read
+  them. The finest tile at each spot becomes the ground (`Formats/Levels/TerrainReader.cs`). It's one model per level
   (`{level}_terrain`, registered like the meshes so scenes reference it by path), a mesh per square km with mesh
   collision, holes where the heights leave them, and short skirts to hide cracks where resolutions meet. Its texture is
   the one its layers use most, with another on steep ground.

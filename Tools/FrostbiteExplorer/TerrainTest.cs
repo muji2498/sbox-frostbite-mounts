@@ -11,7 +11,7 @@ static partial class Program
         var lr = LevelReader.Read(db, level);
         Console.WriteLine($"terrain {lr.Terrain} world {lr.WorldSize} transform {lr.TerrainTransform}");
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var patches = TerrainReader.Read(db, lr.Terrain, lr.WorldSize, out var report); Console.WriteLine(report);
+        var patches = TerrainReader.Read(db, lr.Terrain, out var report); Console.WriteLine(report);
         Console.WriteLine($"{patches.Count} patches in {sw.ElapsedMilliseconds} ms; by size: " + string.Join(" ", patches.GroupBy(p => p.Size).OrderByDescending(g => g.Key).Select(g => $"{g.Key}:{g.Count()}")));
         var trees = lr.Meshes.Where(m => m.Mesh.Contains("vegetation")).Select(m => m.Transform.Translation).ToList();
         if (trees.Count < 20) { trees = lr.PlayerSpawns.Select(s => s.Translation).ToList(); Console.WriteLine($"no trees: {trees.Count} spawns stand in"); }

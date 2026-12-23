@@ -8,7 +8,7 @@ static partial class Program
     static void RunTerrPits(AssetDatabase db, string level)
     {
         var lr = LevelReader.Read(db, level);
-        var patches = TerrainReader.Read(db, lr.Terrain, lr.WorldSize);
+        var patches = TerrainReader.Read(db, lr.Terrain);
         int pits = 0;
         var values = new System.Collections.Generic.Dictionary<float, int>();
         foreach (var p in patches)
