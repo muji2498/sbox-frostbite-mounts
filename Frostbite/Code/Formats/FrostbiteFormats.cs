@@ -57,6 +57,9 @@ public interface IMaterialSource
 	// keeps them with the terrain rather than in its shader graphs.
 	Dictionary<string, int> TerrainTextures( AssetDatabase db, string terrainName ) => new();
 
+	// The pass that draws a set of a terrain's layers, by its shader's name: from afar, or what's added close to the camera.
+	SurfacePass TerrainPass( AssetDatabase db, string shader, bool near ) => null;
+
 	// The textures a compiled shader graph samples, including shared maps.
 	IEnumerable<string> ShaderTextures( AssetDatabase db, string shader ) => Array.Empty<string>();
 

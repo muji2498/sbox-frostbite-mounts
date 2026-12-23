@@ -32,6 +32,9 @@ public sealed class ShaderDatabase
 	// alpha the coverage. Kept for graphs with nothing in the G-buffer.
 	public Dictionary<uint, SurfacePass> Veils { get; } = new();
 
+	// The pass that draws a terrain's layers into what its ground is drawn from: three targets.
+	public Dictionary<uint, SurfacePass> Grounds { get; } = new();
+
 	// Textures sampled by a large share of the level's shaders: its snow, frost, dirt and destruction overlays.
 	public HashSet<string> Shared { get; } = new();
 
@@ -66,6 +69,7 @@ public sealed class ShaderDatabase
 		var decals = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
 		var blending = new Dictionary<(int, long), bool>();
 		var veils = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
+		var grounds = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
 
 		for ( int t = 0; t < tables.Count && t < blockLists.Count; t++ )
 		{
@@ -100,6 +104,11 @@ public sealed class ShaderDatabase
 						uses[(t, ps, block)] = uses.GetValueOrDefault( (t, ps, block) ) + 1;
 					}
 
+					else if ( kind.Targets == 3 )
+					{
+						if ( !grounds.TryGetValue( hash, out var uses ) ) grounds[hash] = uses = new();
+						uses[(t, ps, block)] = uses.GetValueOrDefault( (t, ps, block) ) + 1;
+					}
 					else if ( named )
 					{
 						if ( !glowing.TryGetValue( (t, ps), out bool glow ) )
@@ -167,6 +176,7 @@ public sealed class ShaderDatabase
 			db.Passes[hash] = MostUsed( uses, Fb2013GBuffer.Read );
 			db.Passes[hash].Glow = db.Emissions.GetValueOrDefault( hash );
 		}
+		foreach ( var (hash, uses) in grounds ) db.Grounds[hash] = MostUsed( uses, null );
 		foreach ( var (hash, uses) in decals ) if ( !db.Passes.ContainsKey( hash ) ) db.Decals[hash] = MostUsed( uses, Fb2013GBuffer.Read );
 		foreach ( var (hash, uses) in veils )
 		{

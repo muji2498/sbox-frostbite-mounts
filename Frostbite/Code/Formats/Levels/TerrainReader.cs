@@ -20,12 +20,7 @@ public static class TerrainReader
 
 	public static List<TerrainPatch> Read( AssetDatabase db, string terrainName, out string report )
 	{
-		var terrain = db.GetPartition( terrainName )?.Root;
-		if ( terrain?.Type != "TerrainData" ) throw new InvalidOperationException( $"{terrainName} isn't terrain" );
-		if ( terrain["TerrainStreamingTreeResource"] is not ulong rid || !db.ResByRid.TryGetValue( rid, out var res ) )
-			throw new InvalidOperationException( $"{terrainName}: no streaming tree" );
-
-		var tree = new TerrainTree( db, db.GetResData( res ) );
+		var tree = Tree( db, terrainName, false );
 		var patches = new List<TerrainPatch>();
 		int tiles = 0;
 		void Add( TerrainTree.Tile tile )
@@ -43,6 +38,27 @@ public static class TerrainReader
 		return patches;
 	}
 
+	static TerrainTree Tree( AssetDatabase db, string terrainName, bool withLayers )
+	{
+		var terrain = db.GetPartition( terrainName )?.Root;
+		if ( terrain?.Type != "TerrainData" ) throw new InvalidOperationException( $"{terrainName} isn't terrain" );
+		if ( terrain["TerrainStreamingTreeResource"] is not ulong rid || !db.ResByRid.TryGetValue( rid, out var res ) )
+			throw new InvalidOperationException( $"{terrainName}: no streaming tree" );
+		return new TerrainTree( db, db.GetResData( res ), withLayers );
+	}
+
+	/// <summary>
+	/// The terrain's layers as the game blends them: the program that draws them, and the map of where each is. Null where the game's shaders
+	/// or masks for them aren't read.
+	/// </summary>
+	public static (TerrainProgram Program, TerrainLayerMap Map)? Ground( AssetDatabase db, string terrainName, string levelName )
+	{
+		if ( TerrainLayers.Read( db, terrainName, levelName ) is not { } layers ) return null;
+		if ( TerrainLayerMap.Read( Tree( db, terrainName, true ), layers.Layers.Select( l => (byte)l.Index ) ) is not { } map ) return null;
+		var program = TerrainProgram.Create( layers, map.Layers, t => db.Res.TryGetValue( t, out var res ) && db.ReadTexture( res ).IsSrgb );
+		return program is null ? null : (program, map);
+	}
+
 	static TerrainPatch Quadrant( TerrainTree tree, TerrainTree.Tile tile, int q )
 	{
 		var heights = tree.Heights( tile, q );
@@ -51,7 +67,7 @@ public static class TerrainReader
 			tile.Depth, tile.Holes && heights.Contains( 0 ) );
 	}
 
-	// The terrain's ground textures. Layers are blended per tile by masks this doesn't read, so it picks the two that cover the most.
+	// The two of the terrain's ground textures that cover the most, for ground its layers aren't read for, and until they're drawn.
 	public static TerrainSurface SurfaceTextures( AssetDatabase db, string terrainName, string levelName )
 	{
 		var terrain = db.GetPartition( terrainName )?.Root;

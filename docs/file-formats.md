@@ -73,6 +73,7 @@ dotnet run -c Release -- --game bf4 meshall 500        # validate 500 random mes
 dotnet run -c Release -- --game swbf2 weapons          # list SWBF2 weapon stats (also works with --game bf4)
 dotnet run -c Release -- --game bf4 levellist          # every level with its name id and loading screens
 dotnet run -c Release -- --game bf4 terrainall         # every level's terrain: tile width, tiles placed, patches
+dotnet run -c Release -- --game bf4 terrainground <level> [out.png x z metres]  # a terrain's layers checked against the game's shaders, and a picture of it from above
 dotnet run -c Release -- --game bf4 sbpatch <sb> [i]   # rebuild one delta-patched bundle and check its sizes
 dotnet run -c Release -- --game bf4 translate <level> [mesh]  # translate a level's pixel shaders, check them and count what fails by cause (HLSL=1 prints them)
 dotnet run -c Release -- --game swbf2 programs <level> [filter]  # the same for a level of either game, through the shared materials
