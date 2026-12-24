@@ -80,6 +80,7 @@ dotnet run -c Release -- --game swbf2 programs <level> [filter]  # the same for 
 dotnet run -c Release -- --game swbf2 rvm <level> <mesh>  # the passes and parameters SWBF2's render database gives a mesh
 dotnet run -c Release -- --game swbf2 programdb <filter> [folder]  # the engine's own shaders by name, disassembled into a folder
 dotnet run -c Release -- --game swbf2 gradescan        # every visual environment's tonemap method and grading cubes, counted
+dotnet run -c Release -- --game swbf2 sounddecode <folder> [count]  # decode sounds from all over a folder and count, by codec, what can't be read
 dotnet run -c Release -- --game swbf2 cuberamp <texture...>  # a grading cube's greys and the ramps of its edges
 dotnet run -c Release -- --game bf4 combatareas <level>  # a level's combat areas
 dotnet run -c Release -- --game bf4 bakedprobes [level...]  # the light baked into a level's probes, or every level's

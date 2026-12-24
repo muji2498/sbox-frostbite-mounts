@@ -355,6 +355,7 @@ static partial class Program
         if (mode == "byindex") { RunByIndex(db, args[1]); return; }
         if (mode == "chunkhex") { RunChunkHex(db, args[1], args.Length > 2 ? int.Parse(args[2]) : 128); return; }
         if (mode == "soundcodecs") { RunSoundCodecs(db, args[1]); return; }
+        if (mode == "sounddecode") { RunSoundDecode(db, args[1], args.Length > 2 ? int.Parse(args[2]) : 100); return; }
         if (mode == "spcrefs") { RunSpcRefs(db, args.Skip(1).ToArray()); return; }
         if (mode == "spcparams") { RunSpcParams(db, args.Skip(1).ToArray()); return; }
         if (mode == "wavelayout") { RunWaveLayout(db, args[1]); return; }
