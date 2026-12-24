@@ -28,9 +28,10 @@ THE SOFTWARE.
 
 ## Rime
 
-`Frostbite/Code/Formats/Ant/AntVbr.cs`, `Frostbite/Code/Formats/Levels/TerrainTree.cs` and the layer combinations reader in
-`Frostbite/Code/Formats/Levels/TerrainLayers.cs` are based on the Vbr animation codec and the terrain readers of
-[Rime](https://github.com/ModdersLink/Rime), rewritten for this project in 2026.
+`Frostbite/Code/Formats/Ant/AntVbr.cs`, `Frostbite/Code/Formats/Levels/TerrainTree.cs`, the layer combinations reader in
+`Frostbite/Code/Formats/Levels/TerrainLayers.cs` and `Frostbite/Code/Formats/Fb2013/EnlightenReader.cs` are based on the Vbr
+animation codec, the terrain readers and the Enlighten readers of [Rime](https://github.com/ModdersLink/Rime), rewritten for
+this project in 2026.
 
 Copyright (C) the Rime contributors. Licensed under the GNU General Public License, version 3: see [LICENSE](LICENSE).
 

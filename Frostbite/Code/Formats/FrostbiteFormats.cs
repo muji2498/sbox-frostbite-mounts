@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Frostbite.Dxbc;
 using Frostbite.Ebx;
 using Frostbite.FileSystem;
+using Frostbite.Levels;
 using Frostbite.Resources;
 
 namespace Frostbite;
@@ -16,6 +17,15 @@ public sealed record FrostbiteFormats
 	public IMeshSetReader Mesh { get; init; }
 	public ITextureReader Texture { get; init; }
 	public IMaterialSource Materials { get; init; }
+
+	// Null where the light baked for the game's levels isn't read.
+	public IBakedLightReader BakedLight { get; init; }
+}
+
+public interface IBakedLightReader
+{
+	// The grids of probes the light was baked into, those that count over others first; none where the asset holds no light.
+	IReadOnlyList<BakedProbeGrid> ReadProbes( AssetDatabase db, LevelBakedLight baked );
 }
 
 public interface IMeshSetReader

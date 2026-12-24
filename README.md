@@ -155,7 +155,7 @@ It targets .NET 11. [docs/file-formats.md](docs/file-formats.md#frostbiteexplore
 ## Credits
 
 Knowledge of Frostbite's file formats comes from [FrostyToolsuite](https://github.com/CadeEvs/FrostyToolsuite), and of
-Battlefield 4's terrain and Vbr-compressed animation from [Rime](https://github.com/ModdersLink/Rime).
+Battlefield 4's terrain, baked light probes and Vbr-compressed animation from [Rime](https://github.com/ModdersLink/Rime).
 
 ## License
 
