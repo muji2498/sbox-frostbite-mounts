@@ -20,6 +20,9 @@ public sealed record FrostbiteFormats
 
 	// Null where the light baked for the game's levels isn't read.
 	public IBakedLightReader BakedLight { get; init; }
+
+	// Null where what's drawn over the game's terrains isn't read.
+	public ITerrainDecalReader TerrainDecals { get; init; }
 }
 
 public interface IBakedLightReader
@@ -69,6 +72,12 @@ public interface IMaterialSource
 
 	// The pass that draws a set of a terrain's layers, by its shader's name: from afar, or what's added close to the camera.
 	SurfacePass TerrainPass( AssetDatabase db, string shader, bool near ) => null;
+
+	// The pass that draws one of a terrain's decals, by its shader's name.
+	SurfacePass DecalPass( AssetDatabase db, string shader ) => null;
+
+	// The pass that draws one of a terrain's rivers or lakes, by its shader's name.
+	SurfacePass WaterPass( AssetDatabase db, string shader ) => null;
 
 	// The textures a compiled shader graph samples, including shared maps.
 	IEnumerable<string> ShaderTextures( AssetDatabase db, string shader ) => Array.Empty<string>();

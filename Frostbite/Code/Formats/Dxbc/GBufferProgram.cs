@@ -105,7 +105,7 @@ public sealed class GBufferProgram : IPixelProgram
 			means[register] = textures( name )?.Mean ?? new[] { 0.5f, 0.5f, 0.5f, 1f };
 		float Mean( int register, float u, float v, float layer, int channel ) => means.TryGetValue( register, out var m ) ? m[channel] : 0.5f;
 
-		var classes = Classify( e, targets, Mean, pass.Inputs?.Known ?? known, out var notes );
+		var classes = Classify( e, targets, Mean, pass.Inputs?.Known ?? known, pass.Told, out var notes );
 
 		int? Fixed( int register, int component ) => classes.TryGetValue( (register, component), out var r ) ? r : null;
 		float Fallback( int register, int component ) => register == Sm4Expressions.TimeRegister ? 0 : 1;
@@ -242,10 +242,10 @@ public sealed class GBufferProgram : IPixelProgram
 	/// What each input component is, as the program's register: the world position is the one that, moved with the
 	/// camera, leaves what the shader writes as it was; the UVs are what texture reads are made of; the tangent frame
 	/// is what turns the normal maps' flat normal into the surface's; the vertex colour is what's left. What
-	/// <paramref name="given"/> (null when there's no telling) knows, it has outright. The key
-	/// (-10, 0) marks a tangent frame found.
+	/// <paramref name="given"/> (null when there's no telling) knows, it has outright, and with <paramref name="whole"/>
+	/// that's all there is to know. The key (-10, 0) marks a tangent frame found.
 	/// </summary>
-	static Dictionary<(int, int), int> Classify( Sm4Expressions e, GBufferTargets targets, Func<int, float, float, float, int, float> sample, IReadOnlyDictionary<(int, int), int> given, out string notes )
+	static Dictionary<(int, int), int> Classify( Sm4Expressions e, GBufferTargets targets, Func<int, float, float, float, int, float> sample, IReadOnlyDictionary<(int, int), int> given, bool whole, out string notes )
 	{
 		var result = new Dictionary<(int, int), int>();
 		// Every component of the colour and normal targets: the camera may reach only the specular term.
@@ -259,7 +259,7 @@ public sealed class GBufferProgram : IPixelProgram
 			foreach ( var (register, components) in inputs )
 				foreach ( int component in components )
 					if ( given.TryGetValue( (register, component), out int at ) ) result[(register, component)] = at;
-			if ( inputs.All( i => i.Value.All( c => result.ContainsKey( (i.Key, c) ) ) ) )
+			if ( whole || inputs.All( i => i.Value.All( c => result.ContainsKey( (i.Key, c) ) ) ) )
 			{
 				result[(-10, 0)] = 0;
 				notes = "inputs as its vertex shader fills them";

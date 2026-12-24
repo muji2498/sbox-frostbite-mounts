@@ -49,6 +49,7 @@ below it.
 - **Materials** - the game's own pixel shaders, translated and compiled for s&box
 - **Lighting** - the level's sun, sky, fog, exposure, colour grading and lamps, interiors with their own, and indirect light
   that needs no bake
+- **Ground** - BF4's terrain with all its layers, and the roads, markings, tracks and rivers over it
 - **Effects** - water, particles, ambient sound by area, wind, sun flares and the movies on screens
 - **Destruction** - props break into their parts, glass shatters, barrels burn and explode, and BF4's levolution can be set
   off and reset

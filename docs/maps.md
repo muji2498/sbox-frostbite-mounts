@@ -161,7 +161,9 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   last quadrant's first. A chunk's heights come before its masks and colours, so only the height tree is needed to read
   them. The finest tile at each spot becomes the ground (`Formats/Levels/TerrainReader.cs`). It's one model per level
   (`{level}_terrain`, registered like the meshes so scenes reference it by path), a mesh per square km with mesh
-  collision, holes where the heights leave them, and short skirts to hide cracks where resolutions meet.
+  collision, holes where the heights leave them, and short skirts to hide cracks where resolutions meet. Four heights are
+  drawn as two triangles that meet along the line from the first corner to the last, as the game's are, so what's laid on
+  the ground lies flat on it.
 - **Terrain layers** (Battlefield 4) - the terrain's ground is up to 13 layers (grass, gravel, asphalt...) laid over one
   another, each as far as its mask says. The mask tree gives each of its squares the layers in it, and for those that don't
   fill it a tile of bytes; a layer marked as finest there goes for the squares below too, which leave it out. The colour
@@ -173,6 +175,16 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   HLSL program (`Formats/Levels/TerrainProgram.cs`, over `frostbite_terrain.hlsl`), which draws them from the top down and
   stops where nothing under shows. It's compiled ahead of the level's other shaders; until then, and on Battlefront II,
   whose terrain shaders aren't read, the ground has the texture its layers use most, with another on steep ground.
+- **Roads and rivers** (Battlefield 4) - what's laid over the ground is a mesh of its own, the terrain's `.decals` resource
+  (`Formats/Fb2013/TerrainDecalReader.cs`), in three sets: flat ones seen from above, which the game draws into the
+  ground's virtual texture (roads, tracks), near ones that are drawn over that within some metres of the camera (lane
+  markings, kerbs, the wet edge of a shore), and the surfaces of rivers, lakes and seas. Each is drawn by a compiled shader
+  that the level's shader database names, and has the vertices that shader reads. `Formats/Levels/TerrainDrape.cs` cuts the
+  flat ones along the ground's triangles and lays them on it, settles the near ones the same way unless they're on
+  something over the ground, a bridge say, and gives the water its depth, by which it fades out along its shores. They're
+  one model per level (`{level}_terrain_decals`), drawn with the game's own shaders over
+  `frostbite_ground_decal.shader` and `frostbite_ground_water.shader`. This water is only seen: bodies that things float in
+  are placed by the level.
 - **Menu name and thumbnail** - the level's description (`{level}/description_win32`) names it by string id
   (`ID_M_LEVELNAME_MP_SIEGE`), looked up in the game's English text (`Formats/Localization.cs`: `localization/fs_us_loc`,
   an `FsUITextDatabase` whose binary chunk lists (id hash, offset) pairs and byte strings, the hash being

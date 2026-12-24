@@ -21,6 +21,9 @@ static class FrostbiteTerrain
 	// a doorway's hole is only a few samples wide.
 	const float DrawSpacing = 1, CollisionSpacing = 2;
 
+	/// <summary>The patches as they're drawn.</summary>
+	public static List<TerrainPatch> Drawn( IEnumerable<TerrainPatch> patches ) => patches.Select( p => Coarsen( p, DrawSpacing ) ).ToList();
+
 	static TerrainPatch Coarsen( TerrainPatch patch, float spacing )
 	{
 		if ( patch.Holes ) return patch;
@@ -52,7 +55,7 @@ static class FrostbiteTerrain
 	/// <summary>The terrain's geometry, cell by cell. Touches nothing of the engine's, so it can run on any thread.</summary>
 	public static List<Cell> Geometry( IReadOnlyList<TerrainPatch> patches )
 	{
-		var drawn = patches.Select( p => Coarsen( p, DrawSpacing ) ).ToList();
+		var drawn = Drawn( patches );
 		return patches.GroupBy( CellAt ).Select( c => CellOf( c.ToList(), drawn ) ).Where( c => c is not null ).ToList();
 	}
 
@@ -212,7 +215,8 @@ static class FrostbiteTerrain
 		return new Cell( vertices.ToArray(), indices.ToArray(), collisionPoints, collisionIndices, new BBox( mins, maxs ) );
 	}
 
-	static int[] Quad( int a, int b, int c, int d ) => new[] { a, c, b, b, c, d };
+	// Its triangles meet along the line from a to d, as those of the game's terrain do.
+	static int[] Quad( int a, int b, int c, int d ) => new[] { a, c, d, a, d, b };
 
 	static FrostbiteModelLoader.ModelVertex Vertex( Vector3 position, Vector3 normal ) => new()
 	{

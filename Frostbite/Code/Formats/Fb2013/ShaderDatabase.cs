@@ -32,7 +32,7 @@ public sealed class ShaderDatabase
 	// alpha the coverage. Kept for graphs with nothing in the G-buffer.
 	public Dictionary<uint, SurfacePass> Veils { get; } = new();
 
-	// The pass that draws a terrain's layers into what its ground is drawn from: three targets.
+	// The pass that draws a terrain's layers, and the decals over them, into what its ground is drawn from: three targets.
 	public Dictionary<uint, SurfacePass> Grounds { get; } = new();
 
 	// Textures sampled by a large share of the level's shaders: its snow, frost, dirt and destruction overlays.
@@ -62,6 +62,8 @@ public sealed class ShaderDatabase
 		var tables = FindTables( data );
 		var useCount = new Dictionary<string, HashSet<uint>>();
 		var pixelShaders = ShaderRuns( data, 0 );
+		var vertexShaders = ShaderRuns( data, 1 );
+		var vertices = new Dictionary<(int Database, long Shader, long Block), long>();
 		var passes = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
 		var gbuffer = new Dictionary<(int, long), (int Targets, bool Lightmap)>();
 		var glows = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
@@ -88,6 +90,7 @@ public sealed class ShaderDatabase
 				long ps = (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * SolutionSize + 32 ) );
 				if ( t < pixelShaders.Count && ps >= 0 && ps < pixelShaders[t].Count )
 				{
+					vertices.TryAdd( (t, ps, block), (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * SolutionSize + 24 ) ) );
 					if ( !gbuffer.TryGetValue( (t, ps), out var kind ) )
 					{
 						var peek = Dxbc.Sm4Shader.Peek( data, pixelShaders[t][(int)ps] );
@@ -159,11 +162,19 @@ public sealed class ShaderDatabase
 		{
 			var (t, ps, block) = uses.OrderByDescending( u => u.Value ).First().Key;
 			int at = pixelShaders[t][(int)ps];
-			var pass = new SurfacePass { Targets = targets, Code = data.AsSpan( at, Dxbc.Sm4Shader.SizeOf( data, at ) ).ToArray() };
+			var pass = new SurfacePass { Targets = targets, Code = data.AsSpan( at, Sm4Shader.SizeOf( data, at ) ).ToArray() };
 			foreach ( var (register, name, _) in BlockTextureRegisters( data, blockLists[t][(int)block] ) ) pass.Textures[(int)(register & 0xFF)] = name;
-			foreach ( var (register, _, name) in Dxbc.Sm4Shader.Peek( data, at )?.Textures ?? new() )
+			foreach ( var (register, _, name) in Sm4Shader.Peek( data, at )?.Textures ?? new() )
 				if ( MovieTextures.TryGetValue( name, out var plane ) ) pass.Textures.TryAdd( register, plane );
 			foreach ( var (name, value) in BlockVectors( data, blockLists[t][(int)block] ) ) pass.Vectors.TryAdd( name, value );
+			// A terrain's decal says what its vertices are. What the engine keeps of the ground under it, craters say, is taken to be empty.
+			if ( t < vertexShaders.Count && vertices[(t, ps, block)] is var vs && vs >= 0 && vs < vertexShaders[t].Count ) pass.Inputs = TerrainDecalReader.Inputs( data, vertexShaders[t][(int)vs] );
+			pass.Alone = pass.Told = pass.Inputs is not null;
+			if ( pass.Alone && targets == Fb2013GBuffer.ReadVeil && Dxbc.Sm4Shader.Peek( data, at ).Variables.Any( v => Fb2013GBuffer.EvenLight.ContainsKey( v.Name ) ) )
+			{
+				pass.Targets = Fb2013GBuffer.ReadLit;
+				foreach ( var (name, value) in Fb2013GBuffer.EvenLight ) pass.Vectors[name] = value;
+			}
 			return pass;
 		}
 		foreach ( var (hash, uses) in glows )
@@ -176,14 +187,15 @@ public sealed class ShaderDatabase
 			db.Passes[hash] = MostUsed( uses, Fb2013GBuffer.Read );
 			db.Passes[hash].Glow = db.Emissions.GetValueOrDefault( hash );
 		}
-		foreach ( var (hash, uses) in grounds ) db.Grounds[hash] = MostUsed( uses, null );
+		foreach ( var (hash, uses) in grounds ) db.Grounds[hash] = MostUsed( uses, Fb2013GBuffer.ReadGround );
 		foreach ( var (hash, uses) in decals ) if ( !db.Passes.ContainsKey( hash ) ) db.Decals[hash] = MostUsed( uses, Fb2013GBuffer.Read );
 		foreach ( var (hash, uses) in veils )
 		{
 			if ( db.Passes.ContainsKey( hash ) || db.Decals.ContainsKey( hash ) ) continue;
-			// One its level lights in some of its passes is lit, whatever the rest do.
-			if ( !uses.GroupBy( u => (u.Key.Database, u.Key.Shader) ).All( g => IsVeil( MostUsed( g.ToDictionary(), Fb2013GBuffer.ReadVeil ) ) ) ) continue;
-			db.Veils[hash] = MostUsed( uses, Fb2013GBuffer.ReadVeil );
+			var veil = MostUsed( uses, Fb2013GBuffer.ReadVeil );
+			// One its level lights in some of its passes is lit, whatever the rest do. A terrain's decal is read either way.
+			if ( !veil.Alone && !uses.GroupBy( u => (u.Key.Database, u.Key.Shader) ).All( g => IsVeil( MostUsed( g.ToDictionary(), Fb2013GBuffer.ReadVeil ) ) ) ) continue;
+			db.Veils[hash] = veil;
 			db.Kinds[hash].Add( "veil" );
 		}
 

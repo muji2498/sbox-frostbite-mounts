@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Frostbite.Dxbc;
 
@@ -42,6 +43,29 @@ public static class Fb2013GBuffer
 		}
 		result.Smoothness = o0[3];
 		return result;
+	}
+
+	/// <summary>
+	/// Reads a pass that draws a decal into what a terrain's ground is drawn from: three targets, laid out for the
+	/// compression that follows, their alpha its coverage. Null, with why, for any other.
+	/// </summary>
+	public static GBufferTargets ReadGround( Sm4Expressions e, out string why )
+	{
+		why = null;
+		var o = e.Outputs;
+		if ( e.Shader.Outputs.Count( x => x.Name == "SV_Target" ) != 3 ) { why = "not drawn into the ground"; return null; }
+		int coverage = o[0][3], two = e.Const( 2 ), minusOne = e.Const( -1 );
+		int Bare( int value ) => IsScaledBy( e, value, coverage ) ? e.Combine( ScalarOp.Div, value, e.Combine( ScalarOp.Max, coverage, e.Const( 1e-4f ) ) ) : value;
+		int Squared( int value ) => e.Combine( ScalarOp.Mul, value, value );
+		int Signed( int value ) => e.Combine( ScalarOp.Mad, value, two, minusOne );
+		return new GBufferTargets
+		{
+			Blended = true,
+			Coverage = coverage,
+			Albedo = new[] { Squared( Bare( o[0][1] ) ), Squared( Bare( o[0][2] ) ), Squared( Bare( o[2][0] ) ) },
+			Normal = new[] { Signed( Bare( o[0][0] ) ), Signed( Bare( o[1][2] ) ), Signed( Bare( o[1][0] ) ) },
+			Smoothness = Bare( o[2][1] ),
+		};
 	}
 
 	// Fainter than this, with its textures white, a surface doesn't glow.
@@ -106,6 +130,96 @@ public static class Fb2013GBuffer
 		why = "blends another way";
 		return null;
 	}
+
+	/// <summary>
+	/// Reads a pass that lights a surface itself as it draws it over the scene, in its level's sky light alone and that the
+	/// same from everywhere (<see cref="EvenLight"/>): what it gives then is its colour.
+	/// </summary>
+	public static GBufferTargets ReadLit( Sm4Expressions e, out string why ) => Lit( e, e.Outputs[0], out why );
+
+	static GBufferTargets Lit( Sm4Expressions e, int[] o, out string why )
+	{
+		why = null;
+		int coverage = o[3];
+		if ( coverage == e.Zero ) { why = "covers nothing"; return null; }
+		// Scaled by its coverage already, or left for the blend to.
+		bool scaled = o.Take( 3 ).All( x => e.Replace( x, node => node == coverage ? e.Zero : null ) == e.Zero );
+		int over = e.Combine( ScalarOp.Max, coverage, e.Const( 1e-4f ) );
+		return new GBufferTargets
+		{
+			Blended = true,
+			Coverage = coverage,
+			Albedo = o.Take( 3 ).Select( x => scaled ? e.Combine( ScalarOp.Div, x, over ) : x ).ToArray(),
+		};
+	}
+
+	// How smooth water is.
+	const float WaterSmoothness = 0.92f;
+
+	/// <summary>
+	/// What a water's shader finds in the engine's textures: the scene under it and the ground, both far down, the scene
+	/// it mirrors, dark, and the length its normal is packed with, which is nothing to its direction.
+	/// </summary>
+	public static readonly IReadOnlyDictionary<string, float> AroundWater = new Dictionary<string, float>
+	{
+		["texture_depthBufferTexture"] = 1e4f,
+		["texture_heightfieldAtlas"] = -1,
+		["texture_planarReflectionTexture"] = 0,
+		["texture_planarReflectionHBlurTexture"] = 0,
+		["texture_planarReflectionVBlurTexture"] = 0,
+		["texture_bestFitNormalScaleTexture"] = 1,
+	};
+
+	/// <summary>
+	/// Reads a pass that draws water: its colour where it's deep and there's nothing to see in it, and its ripples. One
+	/// that lights itself is read as <see cref="ReadLit"/> does.
+	/// </summary>
+	public static GBufferTargets ReadWater( Sm4Expressions e, out string why )
+	{
+		var around = e.Shader.Textures.Where( t => AroundWater.ContainsKey( t.Name ) ).ToDictionary( t => t.Register, t => e.Const( AroundWater[t.Name] ) );
+		int[] Placed( params int[] roots ) => e.Replace( roots, id => e.Nodes[id].Reads && around.TryGetValue( e.Nodes[id].Register, out int value ) ? value : null );
+
+		if ( e.Shader.Outputs.Count( x => x.Name == "SV_Target" ) != 1 )
+		{
+			if ( Read( e, out why ) is not { } surface ) return null;
+			(surface.Albedo, surface.Normal, surface.Smoothness) = (Placed( surface.Albedo ), Placed( surface.Normal ), Placed( surface.Smoothness )[0]);
+			return surface;
+		}
+		var (x, y) = Ripples( e );
+		var o = Placed( e.Outputs[0].Append( x ).Append( y ).ToArray() );
+		if ( Lit( e, o, out why ) is not { } result ) return null;
+		// Its textures lie flat on the world.
+		result.Normal = new[] { o[4], e.One, o[5] };
+		result.Smoothness = e.Const( WaterSmoothness );
+		return result;
+	}
+
+	// How a surface leans, along its textures' two axes, by all the normal maps it reads: the mean of them.
+	static (int X, int Y) Ripples( Sm4Expressions e )
+	{
+		int two = e.Const( 2 ), minusOne = e.Const( -1 ), x = e.Zero, y = e.Zero, count = 0;
+		for ( int i = 0, all = e.Nodes.Count; i < all; i++ )
+		{
+			// The compression keeps a normal's x in its alpha, times its red.
+			if ( e.Nodes[i] is not { Op: ScalarOp.Mad } mad || mad.B != two || mad.C != minusOne || e.Nodes[mad.A] is not { Op: ScalarOp.Mul } mul ) continue;
+			var (a, b) = (e.Nodes[mul.A], e.Nodes[mul.B]);
+			if ( !a.Reads || !b.Reads || a.Register != b.Register || a.A != b.A || a.B != b.B || a.Channel + b.Channel != 3 || a.Channel * b.Channel != 0 ) continue;
+			int green = e.Nodes.FindIndex( n => n == a with { Channel = 1 } );
+			if ( green < 0 ) continue;
+			x = e.Combine( ScalarOp.Add, x, i );
+			y = e.Combine( ScalarOp.Add, y, e.Combine( ScalarOp.Mad, green, two, minusOne ) );
+			count++;
+		}
+		int share = e.Const( 1f / Math.Max( count, 1 ) );
+		return (e.Combine( ScalarOp.Mul, x, share ), e.Combine( ScalarOp.Mul, y, share ));
+	}
+
+	/// <summary>The light a white surface gives back whole, by the constants a shader knows it by.</summary>
+	public static readonly IReadOnlyDictionary<string, Vector4> EvenLight = new Dictionary<string, Vector4>
+	{
+		["outdoorLightTopColor"] = new( MathF.PI, MathF.PI, MathF.PI, 0 ),
+		["outdoorLightBottomColor"] = new( MathF.PI, MathF.PI, MathF.PI, 0 ),
+	};
 
 	// value = x * scale, as the shader wrote it.
 	static bool IsScaledBy( Sm4Expressions e, int value, int scale )

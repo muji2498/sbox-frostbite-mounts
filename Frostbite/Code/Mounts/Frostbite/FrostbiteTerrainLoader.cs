@@ -13,20 +13,44 @@ sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<Frostbi
 	public static string NameOf( string levelName ) => levelName + "_terrain";
 	internal static readonly ConcurrentDictionary<(string Mount, string Level), string> Known = new();
 
-	// Terrain read and shaped on another thread while the level's meshes load, taken by the terrain's load.
-	static readonly ConcurrentDictionary<(string Mount, string Level), System.Threading.Tasks.Task<List<FrostbiteTerrain.Cell>>> Reading = new();
+	// Terrain and what's drawn over it, read and shaped on another thread while the level's meshes load, taken by their loads.
+	static readonly ConcurrentDictionary<(string Mount, string Level), Task<List<FrostbiteTerrain.Cell>>> Reading = new();
+	static readonly ConcurrentDictionary<(string Mount, string Level), Task<List<FrostbiteTerrainDecalLoader.Part>>> ReadingDecals = new();
 
-	/// <summary>Starts reading a level's terrain on a worker thread, for its model's load to take.</summary>
+	/// <summary>Starts reading a level's terrain on a worker thread, for its models' loads to take.</summary>
 	internal static void ReadAhead( string mount, string levelName, Frostbite.AssetDatabase db, string terrain )
 	{
 		// Handed over by the worker itself: the engine's own task comes back through the main thread, which waits on it.
-		var read = new System.Threading.Tasks.TaskCompletionSource<List<FrostbiteTerrain.Cell>>();
+		var read = new TaskCompletionSource<List<FrostbiteTerrain.Cell>>();
+		var decals = new TaskCompletionSource<List<FrostbiteTerrainDecalLoader.Part>>();
 		Reading[(mount, levelName)] = read.Task;
+		if ( db.Formats.TerrainDecals is not null ) ReadingDecals[(mount, levelName)] = decals.Task;
 		_ = GameTask.RunInThreadAsync( () =>
 		{
-			try { read.SetResult( FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain ) ) ); }
-			catch ( Exception e ) { read.SetException( e ); }
+			try
+			{
+				var patches = TerrainReader.Read( db, terrain );
+				read.SetResult( FrostbiteTerrain.Geometry( patches ) );
+				decals.SetResult( FrostbiteTerrainDecalLoader.Geometry( db, terrain, patches ) );
+			}
+			catch ( Exception e )
+			{
+				read.TrySetException( e );
+				decals.TrySetException( e );
+			}
 		} );
+	}
+
+	/// <summary>What's drawn over a level's terrain, if it's being read ahead.</summary>
+	internal static List<FrostbiteTerrainDecalLoader.Part> TakeDecals( string mount, string levelName ) =>
+		ReadingDecals.TryRemove( (mount, levelName), out var reading ) ? reading.Result : null;
+
+	/// <summary>A level's terrain, null where it has none.</summary>
+	internal static string TerrainOf( FrostbiteGameMount host, string levelName )
+	{
+		if ( !Known.TryGetValue( (host.Ident, levelName), out var terrain ) )
+			Known[(host.Ident, levelName)] = terrain = LevelReader.Read( host.Database, levelName ).Terrain;
+		return terrain;
 	}
 
 	protected override object Load() => LiveResources.Get( Path, Read );
@@ -38,9 +62,7 @@ sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<Frostbi
 
 		try
 		{
-			if ( !Known.TryGetValue( (Host.Ident, levelName), out var terrain ) )
-				Known[(Host.Ident, levelName)] = terrain = LevelReader.Read( db, levelName ).Terrain;
-			if ( terrain is null ) return Model.Error;
+			if ( TerrainOf( Host, levelName ) is not { } terrain ) return Model.Error;
 
 			var cells = Reading.TryRemove( (Host.Ident, levelName), out var reading ) ? reading.Result
 				: FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain ) );

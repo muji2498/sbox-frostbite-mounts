@@ -102,6 +102,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		{
 			context.Add( ResourceType.Scene, level, new FrostbiteLevelLoader( level ) );
 			context.Add( ResourceType.Model, FrostbiteTerrainLoader.NameOf( level ), new FrostbiteTerrainLoader( level ) );
+			if ( Database.Formats.TerrainDecals is not null ) context.Add( ResourceType.Model, FrostbiteTerrainDecalLoader.NameOf( level ), new FrostbiteTerrainDecalLoader( level ) );
 			context.Add( ResourceType.Material, FrostbiteSkyLoader.NameOf( level ), new FrostbiteSkyLoader( level ) );
 			context.Add( ResourceType.Texture, FrostbiteColorGradeLoader.NameOf( level ), new FrostbiteColorGradeLoader( level ) );
 			if ( displayGrades ) context.Add( ResourceType.Material, FrostbiteDisplayGradeLoader.NameOf( level ), new FrostbiteDisplayGradeLoader( level ) );

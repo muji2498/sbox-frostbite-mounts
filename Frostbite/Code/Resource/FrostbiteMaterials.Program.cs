@@ -8,6 +8,8 @@ namespace FrostbiteMounts;
 sealed partial class FrostbiteMaterials
 {
 	public const string DecalShaderPath = "shaders/frostbite/frostbite_decal.shader";
+	public const string GroundDecalShaderPath = "shaders/frostbite/frostbite_ground_decal.shader";
+	public const string GroundWaterShaderPath = "shaders/frostbite/frostbite_ground_water.shader";
 
 	/// <summary>
 	/// Lists the section's own pixel shader to run once the level's shaders are compiled (FrostbiteShaderPrograms), for

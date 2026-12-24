@@ -301,6 +301,12 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 				colliders.First.Add( collider );
 				terrain = true;
 			}
+			if ( db.Formats.TerrainDecals is not null && Model.Load( $"mount://{Host.Ident}/{FrostbiteTerrainDecalLoader.NameOf( levelName )}.vmdl" ) is { IsError: false } decals )
+			{
+				var renderer = new GameObject( root, true, "Terrain Decals" ).AddComponent<ModelRenderer>();
+				renderer.Model = decals;
+				renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
+			}
 		}
 		timer.Mark( "terrain" );
 
