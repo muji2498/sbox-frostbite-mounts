@@ -137,6 +137,9 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		{
 			var probes = root.Components.Create<FrostbiteBounceProbes>();
 			probes.Area = bakeArea;
+			probes.Key = LevelKey;
+			probes.Luminance = level.Environment?.LuminanceToScene ?? 1;
+			FrostbiteBounceProbes.Register( LevelKey, level );
 			if ( level.Environment is { Photometric: true, PanoramicTexture: { } panorama } environment )
 			{
 				probes.Panorama = Host.LoadTexture( panorama );

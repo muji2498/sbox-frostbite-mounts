@@ -10,8 +10,8 @@ Frostbite/                     s&box project (open frostbite.sbproj in the edito
   Assets/shaders/frostbite/    frostbite_model.shader - unpacks Frostbite's packed texture layouts; others for sky, glass, water, decals, particles...
   Code/
     Formats/                   engine-independent Frostbite reader (no s&box dependency)
-      FrostbiteFormats.cs      the reader interfaces a game's formats are picked through (data layout, MeshSet, texture, materials)
-      Fb2013/                  early Frostbite 3 (BF4, BFH): SuperBundleFileSystem, its MeshSet, texture and material readers, and its own indexes (mesh variation databases, level shader databases)
+      FrostbiteFormats.cs      the reader interfaces a game's formats are picked through (data layout, MeshSet, texture, materials, baked light)
+      Fb2013/                  early Frostbite 3 (BF4, BFH): SuperBundleFileSystem, its MeshSet, texture, material and baked light readers, and its own indexes (mesh variation databases, level shader databases)
       Fb2017/                  late Frostbite 3 (SWBF2, BFV): ManifestFileSystem and its MeshSet, texture and material readers, and its level render databases
       Dxbc/                    the games' compiled pixel shaders: bytecode, expressions, and their translation to HLSL
       Compression/             managed ZStd and LZ4 decoders (native DLLs can't be used in s&box)
@@ -82,6 +82,7 @@ dotnet run -c Release -- --game swbf2 programdb <filter> [folder]  # the engine'
 dotnet run -c Release -- --game swbf2 gradescan        # every visual environment's tonemap method and grading cubes, counted
 dotnet run -c Release -- --game swbf2 cuberamp <texture...>  # a grading cube's greys and the ramps of its edges
 dotnet run -c Release -- --game bf4 combatareas <level>  # a level's combat areas
+dotnet run -c Release -- --game bf4 bakedprobes [level...]  # the light baked into a level's probes, or every level's
 ```
 
 It targets .NET 11. There are many more commands; `Tests.cs` lists them all.

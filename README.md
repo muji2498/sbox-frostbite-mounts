@@ -94,8 +94,8 @@ NPC wearing the kit's own body, rigged onto the citizen skeleton (`Mounts/Bf4/Ci
 
 ## Known limitations
 
-- **Maps** - Enlighten's baked lighting isn't read, and vehicles can't be driven. Battlefront II's terrain isn't blended by its
-  layer masks, and its campaign isn't loaded.
+- **Maps** - of the games' baked lighting only the light probes of Battlefield 4's rooms are read, and vehicles can't be driven.
+  Battlefront II's terrain isn't blended by its layer masks, and its campaign isn't loaded.
 - **NPCs** - Battlefield 4 only.
 - **Materials** - ones whose textures the game's data doesn't give are matched by name, and can pick the wrong texture.
 - **Anims** - of the games' third person body animation only Battlefront II's combat rolls are used.
@@ -155,7 +155,7 @@ It targets .NET 11. [docs/file-formats.md](docs/file-formats.md#frostbiteexplore
 ## Credits
 
 Knowledge of Frostbite's file formats comes from [FrostyToolsuite](https://github.com/CadeEvs/FrostyToolsuite), and of
-Battlefield 4's terrain and Vbr-compressed animation from [Rime](https://github.com/ModdersLink/Rime).
+Battlefield 4's terrain, baked light probes and Vbr-compressed animation from [Rime](https://github.com/ModdersLink/Rime).
 
 ## License
 

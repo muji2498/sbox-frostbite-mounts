@@ -11,5 +11,6 @@ public static class Fb2013Formats
 		Mesh = new Fb2013MeshSetReader(),
 		Texture = new Fb2013TextureReader(),
 		Materials = new MeshVariationMaterials(),
+		BakedLight = new EnlightenReader(),
 	};
 }

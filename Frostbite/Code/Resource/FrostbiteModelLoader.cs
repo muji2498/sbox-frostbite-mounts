@@ -123,6 +123,7 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 	// Frostbite is right-handed with +Y up and characters facing +Z. s&box: +X forward, +Y left, +Z up. A pure rotation, no mirroring.
 	internal static Vector3 ConvertPosition( Vector3 v ) => new Vector3( v.z, v.x, v.y ) * Scale;
 	internal static Vector3 ConvertDirection( Vector3 v ) => new Vector3( v.z, v.x, v.y );
+	internal static Vector3 ToGamePosition( Vector3 v ) => new Vector3( v.y, v.z, v.x ) / Scale;
 
 	Model Build( Frostbite.AssetDatabase db, Frostbite.ResAssetInfo res )
 	{
