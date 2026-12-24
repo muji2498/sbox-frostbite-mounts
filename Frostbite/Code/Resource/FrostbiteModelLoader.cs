@@ -213,7 +213,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 		var meshPoints = new List<Vector3>();
 		var meshIndices = new List<int>();
 		var allBounds = new BBox( Vector3.Zero, Vector3.Zero );
-		bool hasBounds = false;
+		bool hasBounds = false, drawn = false;
 
 		foreach ( var (s, section, decoded) in sections )
 		{
@@ -287,6 +287,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 				indices = TakePanes( material, vertices, indices, panes );
 				if ( indices.Length == 0 ) continue;
 			}
+			drawn = true;
 
 			var mesh = new Mesh( material ) { Bounds = bounds };
 			mesh.CreateVertexBuffer( count, vertices.AsSpan() );
@@ -315,6 +316,13 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 
 		if ( !hasBounds )
 			return Model.Error;
+		// All panes: a model needs a mesh, or the engine draws its error in its place.
+		if ( !drawn && panes.Count > 0 )
+		{
+			var empty = Empty( panes[0].Material, allBounds );
+			if ( withLods ) builder.AddMesh( empty, 0 );
+			else builder.AddMesh( empty );
+		}
 
 		t = System.Diagnostics.Stopwatch.GetTimestamp();
 		// Characters get a ragdoll; everything else the shapes the game has for it, or without them its surface or a single hull.
@@ -432,6 +440,16 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 		&& !FileNameOf( assetName ).Contains( "debris", StringComparison.OrdinalIgnoreCase );
 
 	static string FileNameOf( string assetName ) => assetName[(assetName.LastIndexOf( '/' ) + 1)..];
+
+	// A mesh that shows nothing, for a model that's only as big as it says.
+	static Mesh Empty( Material material, BBox bounds )
+	{
+		var mesh = new Mesh( material ) { Bounds = bounds };
+		var middle = new ModelVertex { Position = bounds.Center, Normal = Vector3.Up, Tangent = new Vector4( 1, 0, 0, 1 ) };
+		mesh.CreateVertexBuffer( 3, new[] { middle, middle, middle }.AsSpan() );
+		mesh.CreateIndexBuffer( 3, new[] { 0, 1, 2 }.AsSpan() );
+		return mesh;
+	}
 
 	// Takes a glass section's panes out; a section of more than the mesh has room for is left whole.
 	int[] TakePanes( Material material, ModelVertex[] vertices, int[] indices, List<GlassPane> panes )
