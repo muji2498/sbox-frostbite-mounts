@@ -317,7 +317,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 			return Model.Error;
 
 		t = System.Diagnostics.Stopwatch.GetTimestamp();
-		// Characters get a ragdoll; everything else a single hull.
+		// Characters get a ragdoll; everything else the shapes the game has for it, or without them its surface or a single hull.
 		// Worn, it moves and collides as its wearer does.
 		if ( _rig is not null ) return materialScope.Anchor( builder.Create() );
 		bool ragdoll = skeleton is not null && pieceClip is null &&
@@ -330,7 +330,9 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 		// A skinned piece bigger than any prop (a tower's ring of breakable windows, say) is level, not a body: its hull would fill the floor it wraps.
 		bool prop = across <= FrostbiteProps.LargestProp && Frostbite.Levels.DamageParts.HasHealth( db, AssetName );
 		bool level = skeleton is null || across > FrostbiteProps.LargestProp;
-		if ( !ragdoll && level && (_open || across > ConcaveCollisionSize && !prop) && meshIndices.Count >= 3 )
+		bool surface = level && (_open || across > ConcaveCollisionSize && !prop);
+		if ( !ragdoll && level && AddGameCollision( db, builder, allBounds, surface, wiggle is not null, panes ) ) { }
+		else if ( !ragdoll && surface && meshIndices.Count >= 3 )
 			builder.AddCollisionMesh( meshPoints, meshIndices );
 		else if ( !ragdoll && collisionPoints.Count >= 4 )
 			builder.AddCollisionHull( collisionPoints );

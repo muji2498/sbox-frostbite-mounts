@@ -51,6 +51,7 @@ below it.
   that needs no bake: BF4's own lightmaps, light probes and reflections
 - **Ground** - BF4's terrain with all its layers, the roads, markings, tracks and rivers over it, and the grass, plants and
   stones scattered on it. Steps and impacts sound like what it's made of
+- **Collision** - BF4's objects collide as the game's own shapes, each made of its own material
 - **Effects** - water, particles, ambient sound by area, wind, sun flares and the movies on screens
 - **Destruction** - props break into their parts, glass shatters, barrels burn and explode, and BF4's levolution can be set
   off and reset

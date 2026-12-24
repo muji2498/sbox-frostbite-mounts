@@ -26,6 +26,9 @@ public sealed record FrostbiteFormats
 
 	// Null where what's scattered over the game's terrains isn't read.
 	public ITerrainScatterReader TerrainScatter { get; init; }
+
+	// Null where what the game's objects collide as isn't read.
+	public ICollisionReader Collision { get; init; }
 }
 
 public interface IBakedLightReader

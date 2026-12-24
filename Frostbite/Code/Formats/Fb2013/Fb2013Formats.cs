@@ -14,5 +14,6 @@ public static class Fb2013Formats
 		BakedLight = new EnlightenReader(),
 		TerrainDecals = new TerrainDecalReader(),
 		TerrainScatter = new TerrainScatterReader(),
+		Collision = new CollisionReader(),
 	};
 }

@@ -10,8 +10,8 @@ Frostbite/                     s&box project (open frostbite.sbproj in the edito
   Assets/shaders/frostbite/    frostbite_model.shader - unpacks Frostbite's packed texture layouts; others for sky, glass, water, decals, particles...
   Code/
     Formats/                   engine-independent Frostbite reader (no s&box dependency)
-      FrostbiteFormats.cs      the reader interfaces a game's formats are picked through (data layout, MeshSet, texture, materials, baked light, terrain decals and scatter)
-      Fb2013/                  early Frostbite 3 (BF4, BFH): SuperBundleFileSystem, its MeshSet, texture, material, baked light, terrain decal and scatter readers, and its own indexes (mesh variation databases, level shader databases)
+      FrostbiteFormats.cs      the reader interfaces a game's formats are picked through (data layout, MeshSet, texture, materials, baked light, terrain decals and scatter, collision)
+      Fb2013/                  early Frostbite 3 (BF4, BFH): SuperBundleFileSystem, its MeshSet, texture, material, baked light, terrain decal and scatter readers, its Havok collision, and its own indexes (mesh variation databases, level shader databases)
       Fb2017/                  late Frostbite 3 (SWBF2, BFV): ManifestFileSystem and its MeshSet, texture and material readers, and its level render databases
       Dxbc/                    the games' compiled pixel shaders: bytecode, expressions, and their translation to HLSL
       Compression/             managed ZStd and LZ4 decoders (native DLLs can't be used in s&box)
@@ -86,6 +86,7 @@ dotnet run -c Release -- --game swbf2 sounddecode <folder> [count]  # decode sou
 dotnet run -c Release -- --game swbf2 cuberamp <texture...>  # a grading cube's greys and the ramps of its edges
 dotnet run -c Release -- --game bf4 combatareas <level>  # a level's combat areas
 dotnet run -c Release -- --game bf4 bakedprobes [level...]  # the light baked into a level's probes, or every level's
+dotnet run -c Release -- --game bf4 collision [level...]  # what the objects of a level collide as, or of every level: shapes for each role, and their materials
 dotnet run -c Release -- --game bf4 groundmaterials [level...]  # what a level's ground is made of, or every level's, and the surface it steps like
 dotnet run -c Release -- --game bf4 lightmaps [level...]  # a level's lightmaps, how many of its meshes have a place in them, and the rooms that reflect themselves, or every level's
 ```

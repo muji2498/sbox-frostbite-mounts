@@ -489,11 +489,12 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 	}
 
 	// A small model with health left without shapes (its hull failed to build) collides with a box of its bounds, as a prop does.
-	// Any other model without shapes has none on purpose: a shadow shell's box would seal the rooms beneath it, and
-	// foliage's leaves are walked through.
+	// Any other model without shapes has none on purpose: a shadow shell's box would seal the rooms beneath it, a window's
+	// panes collide on their own, and foliage's leaves are walked through. What the game has things pass through collides with nothing, whatever its model has.
 	// Built disabled, to be turned on later, where given a list.
 	void AddCollider( GameObject go, Model model, string mesh, bool isStatic, List<Collider> later = null )
 	{
+		if ( Host.Database is not { } db || db.Formats.Collision?.IsPassedThrough( db, mesh ) == true ) return;
 		if ( (model.Physics?.Parts?.Sum( p => p.Hulls.Count() + p.Meshes.Count() + p.Spheres.Count() + p.Capsules.Count() ) ?? 0) > 0 )
 		{
 			var collider = go.Components.Create<ModelCollider>( later is null );
@@ -501,10 +502,10 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			later?.Add( collider );
 			return;
 		}
-		if ( Frostbite.Resources.MeshWiggle.Of( Host.Database, mesh ) is not null ) return;
+		if ( Frostbite.Resources.MeshWiggle.Of( db, mesh ) is not null || FrostbiteGlass.Panes.ContainsKey( (Host.Ident, mesh) ) ) return;
 		var size = model.Bounds.Transform( go.WorldTransform ).Size;
 		if ( MathF.Max( size.x, MathF.Max( size.y, size.z ) ) > FrostbiteProps.LargestProp
-			|| Host.Database is not { } db || !Frostbite.Levels.DamageParts.HasHealth( db, mesh ) )
+			|| !Frostbite.Levels.DamageParts.HasHealth( db, mesh ) )
 			return;
 		var box = go.Components.Create<BoxCollider>( later is null );
 		box.Scale = model.Bounds.Size;

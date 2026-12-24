@@ -16,8 +16,8 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   group: members without collision list their instance transforms; the rest leave them to the group's havok asset
   (`StaticModelGroup_Physics_Win32`), a static compound shape whose 64 byte instances hold a qs transform (position,
   quaternion, scale) and user data `firstPart | partCount << 24` - the member's `PhysicsPartRange`. Siege of Shanghai
-  is 12.5k meshes of ~970 models; meshes over ~1m collide with their own surface instead of a hull (a hull seals a
-  wall's doorway).
+  is 12.5k meshes of ~970 models. Without shapes from the game, meshes over ~1m collide with their own surface instead of a
+  hull (a hull seals a wall's doorway).
 - **Textures from the shader database** - most level materials name a `ShaderGraph` whose ebx is empty: its textures
   were compiled into the level's shaders (`{level}/{file}/shaderdb`, res type `36F3F2C0`, see
   `Formats/Fb2013/ShaderDatabase.cs`). The res is a u32 count of databases, each with sized parameter blocks
@@ -220,6 +220,15 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   engine's surface nearest to it, and each triangle of the terrain's collision has its own, so steps and impacts on grass,
   dirt and tarmac sound and look different. The engine has none for sand, gravel, mud or snow, which are dirt, and
   concrete's is its default one.
+- **What objects collide as** (Battlefield 4) - an object's blueprint lists its rigid bodies, each for a role
+  (`RigidBodyType`: what things bump into, what a character does, what shots hit), and their shapes are in the Havok resource
+  beside its mesh (`{x}_physics_win32`, res type `91043F65`), a 32-bit packfile (`Formats/Fb2013/HavokImage.cs`,
+  `CollisionReader.cs`). Things bump into convex hulls, boxes and capsules, which have a skin around them as thick as their
+  radius; shots hit a packed triangle mesh that follows the object's surface with a fraction of its triangles, each of them
+  with its own material. Shapes are numbered by the mesh's parts, so pieces that break off take theirs with them. A model has
+  one set of shapes for everything, so what stays put collides as shots see it, less its leaves and its panes of glass, and
+  what can move as things bump into it, since the engine moves only solid shapes. An object whose blueprint has no physics is
+  passed through: decals, vines, heaps of dirt, the mountains and clouds on the horizon.
 - **Menu name and thumbnail** - the level's description (`{level}/description_win32`) names it by string id
   (`ID_M_LEVELNAME_MP_SIEGE`), looked up in the game's English text (`Formats/Localization.cs`: `localization/fs_us_loc`,
   an `FsUITextDatabase` whose binary chunk lists (id hash, offset) pairs and byte strings, the hash being

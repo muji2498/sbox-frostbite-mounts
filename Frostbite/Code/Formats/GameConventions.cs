@@ -153,6 +153,9 @@ public sealed record GameConventions
 	// default one, which is concrete's.
 	public IReadOnlyDictionary<int, string> MaterialSurfaces { get; init; }
 
+	// Which of those materials are leaves, which stop shots but not what brushes through them.
+	public IReadOnlyCollection<int> LeafMaterials { get; init; } = Array.Empty<int>();
+
 	// Whether a prop with a wreck standing in for it (a car blown up whole, say) keeps its sturdy pieces at their last
 	// state rather than leave holes.
 	public bool WreckHoldsPieces { get; init; }
