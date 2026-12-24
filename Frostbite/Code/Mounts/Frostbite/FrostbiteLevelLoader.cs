@@ -584,6 +584,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		explosive.BlastRadius = data.BlastRadius * FrostbiteModelLoader.Scale;
 		explosive.InnerBlastRadius = data.InnerBlastRadius * FrostbiteModelLoader.Scale;
 		explosive.BlastForce = data.BlastImpulse / 1000f;
+		explosive.BlastMaterial = data.BlastMaterial;
 		explosive.Effect = data.Effect;
 		if ( data.Sound is { } sound ) explosive.Sound = $"mount://{Host.Ident}/{FrostbiteAmbienceLoader.OncePath( sound )}";
 		explosive.RespawnMin = data.RespawnMin;

@@ -21,6 +21,11 @@ public struct ProjectileConfig
 	public float BlastDamage { get; set; }
 	public float BlastRadius { get; set; }
 	public float BlastForce { get; set; }
+	// What the explosion hits with, in a level's material grid (-1: not known).
+	public int BlastMaterial { get; set; } = -1;
+
+	public ProjectileConfig() { }
+
 	// A thrown grenade goes off this many seconds after the throw, wherever it is (0: when it hits).
 	public float Fuse { get; set; }
 	// The share of its speed a grenade keeps off a bounce (0: it hits).
@@ -268,6 +273,7 @@ public sealed class FrostbiteProjectile : Component
 			blast.DamageAmount = config.BlastDamage;
 			blast.PhysicsForceScale = config.BlastForce;
 			blast.Attacker = Attacker.IsValid() ? Attacker : go;
+			blast.GameObject.AddComponent<FrostbiteBlast>().Material = config.BlastMaterial;
 		}
 
 		go.Enabled = true;

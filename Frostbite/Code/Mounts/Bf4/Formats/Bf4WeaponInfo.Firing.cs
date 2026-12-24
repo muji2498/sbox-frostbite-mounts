@@ -64,8 +64,7 @@ public sealed partial class Bf4WeaponInfo
 					info.DamageFar = bullet.Get( "EndDamage", bullet.Get( "Damage", info.DamageFar ) );
 					info.FalloffStart = bullet.Get( "DamageFalloffStartDistance", info.FalloffStart );
 					info.FalloffEnd = bullet.Get( "DamageFalloffEndDistance", info.FalloffEnd );
-					if ( Deref( bullet["MaterialPair"] )?["Packed"] is IConvertible packed )
-						info.Material = Frostbite.Levels.MaterialGrid.IndexOf( Convert.ToUInt32( packed ) );
+					info.Material = MaterialOf( bullet, info.Material );
 					info.Projectile = ReadProjectile( db, bullet, info.MuzzleVelocity );
 				}
 			}
@@ -82,6 +81,10 @@ public sealed partial class Bf4WeaponInfo
 			}
 		}
 	}
+
+	// What a round or a blast hits with, by its place in a level's material grid.
+	static int MaterialOf( EbxObject dealt, int otherwise ) =>
+		Deref( dealt?["MaterialPair"] )?["Packed"] is IConvertible packed ? Frostbite.Levels.MaterialGrid.IndexOf( Convert.ToUInt32( packed ) ) : otherwise;
 
 	static WeaponFireMode FireModeOf( int type ) => type switch
 	{
@@ -118,6 +121,7 @@ public sealed partial class Bf4WeaponInfo
 			BlastRadius = blast?.Get( "BlastRadius", 0f ) ?? 0,
 			InnerBlastRadius = blast?.Get( "InnerBlastRadius", 0f ) ?? 0,
 			BlastImpulse = blast?.Get( "BlastImpulse", 0f ) ?? 0,
+			BlastMaterial = MaterialOf( blast, -1 ),
 		};
 		if ( entity.Type == "GrenadeEntityData" )
 		{

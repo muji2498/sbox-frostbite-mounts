@@ -281,6 +281,7 @@ sealed class WeaponPrefab( Bf4WeaponInfo info, WeaponPrefab.Kind kind ) : Resour
 			BlastRadius = p.BlastRadius * Inches,
 			// The explosion prefab's push is a scale: BF4's rounds push with 2000.
 			BlastForce = Math.Clamp( p.BlastImpulse / 2000f, 0.1f, 3 ),
+			BlastMaterial = p.BlastMaterial,
 			Fuse = p.Fuse,
 			Bounce = p.Bounce,
 			Pack = p.Pack,

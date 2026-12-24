@@ -81,7 +81,8 @@ which the blueprint points to.
 `FrostbiteProjectile` flies the round on the host from that data: the shot's launch speed, a rocket's engine pushing it
 to its `MaxSpeed` (the RPG-7: 30 -> 80 m/s at 40 m/s²), its `Gravity` (the 40mm: -7.2 m/s²), `TimeToLive`, and its
 arming time: a round that hits sooner is a dud. On a hit it deals its direct damage and, armed, explodes with its
-explosion's `BlastDamage` and `BlastRadius` (the engine's medium explosion). The round in flight is the game's own mesh.
+explosion's `BlastDamage` and `BlastRadius` (the engine's medium explosion). The blast carries the material it hits with
+(`FrostbiteBlast`), by which a level's material grid says what it does to a wall. The round in flight is the game's own mesh.
 The USAS-12 battle pickup fires its default FRAG slugs the same way.
 
 Their zoom levels aim through the weapon's own mesh (`UseWeaponMeshZoom1p`), so the sight glass matters: weapon sections

@@ -42,6 +42,7 @@ public sealed partial class Bf4WeaponInfo
 		public float Damage;           // direct hit
 		public bool Guided; // has a locking controller (fired unguided here)
 		public float BlastDamage, BlastRadius, InnerBlastRadius, BlastImpulse;
+		public int BlastMaterial = -1; // in a level's material grid
 		public float Fuse;   // a thrown grenade goes off this long after the throw (0: when it hits)
 		public float Bounce; // the share of its speed a grenade keeps off a bounce
 		// An explosive pack (C4, a claymore): it lands, or sticks where it hits, and waits to be set off.
