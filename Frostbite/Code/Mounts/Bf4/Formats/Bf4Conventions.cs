@@ -95,6 +95,7 @@ static class Bf4Conventions
 
 		DestructibleDamagePerHealth = 100,
 		MaterialGridDamage = true,
+		BlastMaterial = 78,
 		MaterialSurfaces = Surfaces,
 		LeafMaterials = new[] { 19, 101 },
 		WreckHoldsPieces = true,

@@ -69,6 +69,17 @@ public sealed class FrostbiteEffect : Component
 			catch ( Exception e ) { Log.Trace( $"effect {effect}: {e.Message}" ); return (new(), new()); }
 		} );
 
+	// Reads all it takes to play an effect once, so that it starts at once when it's needed.
+	internal static void ReadAhead( FrostbiteGameMount mount, string effect )
+	{
+		if ( mount.Database is not { } db ) return;
+		foreach ( var info in EmittersOf( mount, effect ).Where( e => Plays( e, true ) ) )
+		{
+			if ( db.Conventions.DrawsOwnParticles ) SheetOf( mount, info.Texture );
+			else Sprites( mount, info );
+		}
+	}
+
 	// Whether an emitter plays on its own: it loops, isn't a long-lived sprite, and draws a picture (heat haze needs a texture we don't have).
 	internal static bool Plays( EmitterInfo e, bool oneShot = false ) => (e.Repeat || oneShot) && e.Lifetime < 100 && e.Texture is not null
 		&& !e.Texture.StartsWith( "systems/", StringComparison.OrdinalIgnoreCase )

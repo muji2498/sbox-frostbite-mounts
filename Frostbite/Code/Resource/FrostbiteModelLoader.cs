@@ -22,6 +22,8 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 	bool _whole = true;
 	// Collides with its surface: what stays put and has glass in it, whose hull would cover the pane.
 	bool _open;
+	// Drawn without the panes that stand by themselves where its whole mesh is placed.
+	bool _unglazed;
 	FrostbiteGameMount Mount => _mount ?? Host;
 	GameConventions Conventions => Mount.Database?.Conventions ?? GameConventions.Default;
 	string ModelPath => _path ?? Path;
@@ -39,16 +41,62 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 
 	// A model of some of a composite mesh's parts, or of all but them with except. Built when a level first asks, then kept.
 	// Open, it collides with its surface, for one that never becomes a loose body.
-	internal static Model Parts( FrostbiteGameMount mount, string mesh, IReadOnlyCollection<int> parts, bool except = false, bool open = false, uint variation = 0 )
+	internal static Model Parts( FrostbiteGameMount mount, string mesh, IReadOnlyCollection<int> parts, bool except = false, bool open = false, uint variation = 0 ) =>
+		Parts( mount, mesh, parts, except, open, variation, false, null );
+
+	// One of the parts of a mesh that a level places, to take its place along with the others: its panes stand there by themselves already.
+	internal static Model PlacedPart( FrostbiteGameMount mount, string mesh, int part, uint variation ) => Parts( mount, mesh, new[] { part }, false, true, variation, true, null );
+
+	// Such parts, read together so that they're there at once when they're asked for.
+	internal static void ReadPlacedParts( FrostbiteGameMount mount, string mesh, IEnumerable<int> parts, uint variation )
+	{
+		var shared = new SharedMesh();
+		foreach ( int part in parts ) Parts( mount, mesh, new[] { part }, false, true, variation, true, shared );
+	}
+
+	// Each of a composite mesh's first parts by itself, read together likewise.
+	internal static void ReadParts( FrostbiteGameMount mount, string mesh, int count )
+	{
+		var shared = new SharedMesh();
+		for ( int part = 0; part < count; part++ ) Parts( mount, mesh, new[] { part }, false, false, 0, false, shared );
+	}
+
+	// What's been read of a mesh whose parts are read together.
+	sealed class SharedMesh
+	{
+		public MeshSet Set;
+		public readonly Dictionary<MeshSetLod, byte[]> Buffers = new();
+		public readonly Dictionary<MeshSetSection, DecodedSection> Decoded = new();
+	}
+
+	SharedMesh _shared;
+
+	MeshSet ReadMesh( Frostbite.AssetDatabase db, Frostbite.ResAssetInfo res ) => _shared is null ? db.ReadMeshSet( res ) : _shared.Set ??= db.ReadMeshSet( res );
+
+	byte[] BufferOf( Frostbite.AssetDatabase db, MeshSetLod lod )
+	{
+		if ( _shared is null ) return db.GetLodBuffer( lod );
+		if ( !_shared.Buffers.TryGetValue( lod, out var buffer ) ) _shared.Buffers[lod] = buffer = db.GetLodBuffer( lod );
+		return buffer;
+	}
+
+	DecodedSection Decode( Frostbite.AssetDatabase db, byte[] buffer, MeshSetLod lod, MeshSetSection section )
+	{
+		if ( _shared is null ) return db.DecodeSection( buffer, lod, section );
+		if ( !_shared.Decoded.TryGetValue( section, out var decoded ) ) _shared.Decoded[section] = decoded = db.DecodeSection( buffer, lod, section );
+		return decoded;
+	}
+
+	static Model Parts( FrostbiteGameMount mount, string mesh, IReadOnlyCollection<int> parts, bool except, bool open, uint variation, bool unglazed, SharedMesh shared )
 	{
 		// Nothing is kept for a game that isn't read yet.
 		if ( mount.Database is null ) return null;
 		var set = parts.ToHashSet();
-		var name = (variation != 0 ? $"{variation:x8}" : "") + (open ? "open" : "") + (except ? "except" : "") + string.Join( "_", set.Order() );
+		var name = (variation != 0 ? $"{variation:x8}" : "") + (open ? "open" : "") + (unglazed ? "unglazed" : "") + (except ? "except" : "") + string.Join( "_", set.Order() );
 		var built = PartModels.GetOrAdd( (mount.Ident, mesh, name), key =>
 		{
 			if ( mount.Database is not { } db || !db.Res.TryGetValue( mesh, out var res ) ) return null;
-			var loader = new FrostbiteModelLoader( mesh ) { _mount = mount, _path = $"{mesh}_parts{key.Parts}.vmdl", _keep = p => set.Contains( p ) != except, _whole = except, _open = open, _variation = variation };
+			var loader = new FrostbiteModelLoader( mesh ) { _mount = mount, _path = $"{mesh}_parts{key.Parts}.vmdl", _keep = p => set.Contains( p ) != except, _whole = except, _open = open, _unglazed = unglazed, _variation = variation, _shared = shared };
 			// Nothing to draw builds Model.Error, which doesn't say it's one.
 			try { return loader.Build( db, res ) is { IsError: false } model && model != Model.Error ? model : null; }
 			catch ( Exception e ) { Log.Warning( $"{mount.Title}: failed to build {mesh}'s parts {key.Parts}: {e.Message}" ); return null; }
@@ -130,11 +178,11 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 	Model Build( Frostbite.AssetDatabase db, Frostbite.ResAssetInfo res )
 	{
 		long t = System.Diagnostics.Stopwatch.GetTimestamp();
-		var meshSet = db.ReadMeshSet( res );
+		var meshSet = ReadMesh( db, res );
 		if ( meshSet.Lods.Count == 0 ) return Model.Error;
 
 		var lod = meshSet.Lods[0];
-		var buffer = db.GetLodBuffer( lod );
+		var buffer = BufferOf( db, lod );
 		if ( buffer is null ) return Model.Error;
 		_parts = _keep ?? (Frostbite.Levels.DamageParts.Of( db, AssetName ) is { Count: > 0 } damaged ? p => !damaged.Contains( p ) : null);
 
@@ -148,6 +196,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 		var graphs = !GameConventions.Under( AssetName, Conventions.NoShaderGraphRoots ) ? GlassShaders.GraphsOf( db, AssetName, _variation ) : Array.Empty<string>();
 		// A part's glass breaks with its part instead.
 		bool breaks = Conventions.BreakableGlass && IsLevelMesh( AssetName ) && _keep is null;
+		var standing = _unglazed ? FrostbiteGlass.Panes.GetValueOrDefault( (Mount.Ident, VariationName( AssetName, _variation )) ) : null;
 		var panes = new List<GlassPane>();
 		// A mesh with no shader on any of its sections only casts shadows: a light blocker, a shadow proxy.
 		bool shadowOnly = OnlyCastsShadows( db, AssetName, lod, _variation );
@@ -167,7 +216,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 			if ( shadowOnly )
 				continue;
 
-			var decoded = db.DecodeSection( buffer, lod, section );
+			var decoded = Decode( db, buffer, lod, section );
 			if ( _parts is not null && (decoded = MeshDecoder.KeepParts( decoded, _parts )) is null )
 			{
 				if ( _whole ) materials.Foresee( section, s, GlassShaders.Of( Conventions.ShaderWords, graphs, section.MaterialId ) == GlassShaders.Kind.Pane );
@@ -287,6 +336,11 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 				indices = TakePanes( material, vertices, indices, panes );
 				if ( indices.Length == 0 ) continue;
 			}
+			else if ( standing is not null && glass == GlassShaders.Kind.Pane )
+			{
+				indices = LeavePanes( vertices, indices, standing, panes );
+				if ( indices.Length == 0 ) continue;
+			}
 			drawn = true;
 
 			var mesh = new Mesh( material ) { Bounds = bounds };
@@ -314,7 +368,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 				collisionPoints.Add( vertices[i].Position );
 		}
 
-		if ( !hasBounds )
+		if ( !hasBounds || _unglazed && !drawn )
 			return Model.Error;
 		// All panes: a model needs a mesh, or the engine draws its error in its place.
 		if ( !drawn && panes.Count > 0 )
@@ -375,7 +429,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 		for ( int level = 1; level < count; level++ )
 		{
 			var lod = meshSet.Lods[level];
-			var buffer = db.GetLodBuffer( lod );
+			var buffer = BufferOf( db, lod );
 			if ( buffer is null ) return level;
 			for ( int s = 0; s < lod.Sections.Count; s++ )
 			{
@@ -385,7 +439,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 				if ( paneMaterials.Contains( section.MaterialId ) || GlassShaders.Of( Conventions.ShaderWords, graphs, section.MaterialId ) == GlassShaders.Kind.Cracks )
 					continue;
 
-				var decoded = db.DecodeSection( buffer, lod, section );
+				var decoded = Decode( db, buffer, lod, section );
 				if ( _parts is not null && (decoded = MeshDecoder.KeepParts( decoded, _parts )) is null ) continue;
 				SheetOnSecondUv( decoded, graphs, section.MaterialId );
 				var vertices = StaticVertices( decoded, out var bounds );
@@ -459,7 +513,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 		var kept = new List<int>();
 		foreach ( var piece in pieces )
 		{
-			var size = BBox.FromPoints( piece.SelectMany( t => new[] { vertices[indices[t * 3]].Position, vertices[indices[t * 3 + 1]].Position, vertices[indices[t * 3 + 2]].Position } ) ).Size;
+			var size = BoundsOf( vertices, indices, piece ).Size;
 			// The two biggest sides of its box; the third is its thickness.
 			var sides = new[] { size.x, size.y, size.z };
 			Array.Sort( sides );
@@ -473,6 +527,31 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 			if ( FrostbiteGlass.Build( $"{ModelPath}/glass{panes.Count}", material, vertices, indices, piece ) is { } pane ) panes.Add( pane );
 			else kept.AddRange( piece );
 		}
+		return Only( indices, kept );
+	}
+
+	// Leaves the panes that stand by themselves out of a glass section, and lists them.
+	static int[] LeavePanes( ModelVertex[] vertices, int[] indices, GlassPane[] standing, List<GlassPane> panes )
+	{
+		var kept = new List<int>();
+		foreach ( var piece in FrostbiteGlass.Pieces( vertices, indices ) )
+		{
+			var bounds = BoundsOf( vertices, indices, piece );
+			if ( standing.FirstOrDefault( p => p.Model.Bounds.Mins.Distance( bounds.Mins ) < SamePane && p.Model.Bounds.Maxs.Distance( bounds.Maxs ) < SamePane ) is { } pane ) panes.Add( pane );
+			else kept.AddRange( piece );
+		}
+		return Only( indices, kept );
+	}
+
+	// How far apart, in inches, the corners of a pane read twice can be.
+	const float SamePane = 0.1f;
+
+	static BBox BoundsOf( ModelVertex[] vertices, int[] indices, List<int> triangles ) =>
+		BBox.FromPoints( triangles.SelectMany( t => new[] { vertices[indices[t * 3]].Position, vertices[indices[t * 3 + 1]].Position, vertices[indices[t * 3 + 2]].Position } ) );
+
+	// Some of a section's triangles, in their order.
+	static int[] Only( int[] indices, List<int> kept )
+	{
 		kept.Sort();
 		var rest = new int[kept.Count * 3];
 		for ( int i = 0; i < kept.Count; i++ )

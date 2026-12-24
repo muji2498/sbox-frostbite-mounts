@@ -156,6 +156,13 @@ public sealed class FrostbiteDestructible : Component, Component.IDamageable
 		prop.Hurt( piece, amount );
 	}
 
+	// Leaves what's left of it once all of it is destroyed.
+	internal void Ruin()
+	{
+		if ( !Ready() ) return;
+		for ( int i = 0; i < Data.Pieces.Length; i++ ) Enter( i, Data.Pieces[i].States.Length - 1, true );
+	}
+
 	int Wreck()
 	{
 		var pieces = Data.Pieces;

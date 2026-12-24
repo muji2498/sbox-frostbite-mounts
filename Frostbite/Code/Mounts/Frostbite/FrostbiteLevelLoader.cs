@@ -152,6 +152,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		timer.Mark( "baked light" );
 
 		FrostbiteDestructible.Register( LevelKey, level.Destructibles );
+		FrostbiteStructure.Register( LevelKey, level.Structures );
 		var movers = AddMovers( root, level );
 		var doors = AddDoors( root, level, movers );
 		AddAutomaticDoors( root, level, movers );
@@ -196,6 +197,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 				bool moves = mesh.Mover >= 0;
 				var go = new GameObject( moves ? movers[mesh.Mover] : parent, true, moves ? FileName( group.Key ) : null );
 				go.WorldTransform = ToTransform( mesh.Transform );
+				NoteFixture( go, mesh, model, variation );
 				if ( mesh.Animation >= 0 )
 				{
 					var skinned = go.AddComponent<SkinnedModelRenderer>();
@@ -228,6 +230,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 						windows.Enabled = true;
 						windows.Build();
 					}
+					if ( mesh.Structure >= 0 && !moves ) AddStructure( go, mesh.Structure, level.Structures[mesh.Structure], group.Key, variation, index );
 					if ( mesh.ShaderValues is { Length: > 0 } && AddShaderValues( go, renderer, level, group.Key, mesh.ShaderValues, mesh.Variation ) )
 					{
 						if ( mesh.Ladder ) { AddLadder( go, model, !moves ); ladders++; }
@@ -278,6 +281,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		Log.Info( $"{Host.Title} {levelName} meshes: {LoadProfile.Take()}" );
 		if ( playArea.Known ) Log.Info( $"{Host.Title} {levelName}: {unplayed} meshes outside the play area ({playArea.Count} combat areas) left without colliders" );
 
+		AddFixtures();
 		timer.Mark( "meshes" );
 
 		var spawns = new GameObject( root, true, "Spawn Points" );

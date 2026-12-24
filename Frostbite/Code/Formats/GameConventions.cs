@@ -149,6 +149,9 @@ public sealed record GameConventions
 	// the round that dealt it against the prop's.
 	public bool MaterialGridDamage { get; init; }
 
+	// What a rocket's blast hits with, by its place in a level's material grid: a blast that isn't the game's counts as one.
+	public int BlastMaterial { get; init; } = -1;
+
 	// The surface each of the game's numbered materials steps and sounds like, by the engine's name for it; those left out are the
 	// default one, which is concrete's.
 	public IReadOnlyDictionary<int, string> MaterialSurfaces { get; init; }

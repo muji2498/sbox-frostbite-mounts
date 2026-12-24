@@ -53,8 +53,8 @@ below it.
   stones scattered on it. Steps and impacts sound like what it's made of
 - **Collision** - BF4's objects collide as the game's own shapes, each made of its own material
 - **Effects** - water, particles, ambient sound by area, wind, sun flares and the movies on screens
-- **Destruction** - props break into their parts, glass shatters, barrels burn and explode, and BF4's levolution can be set
-  off and reset
+- **Destruction** - props break into their parts, glass shatters, barrels burn and explode, BF4's buildings come apart wall
+  by wall, and its levolution can be set off and reset
 - **Things to use** - lifts, prompts, automatic doors and ladders
 - **Game modes** - capture points with their flags, and spawn points
 

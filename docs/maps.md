@@ -125,7 +125,8 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   is s&box water bodies with the game's foam and shallows, boats riding its waves. Particle effects, ambient sound by area,
   wind, sun flares and the movies on screens are played from the game's assets.
 - **Destruction and events** - props with health change looks and break into their parts, glass shatters, and barrels burn
-  and explode (`FrostbiteDestructible`, `FrostbiteExplosive`, `FrostbiteGlass`). Small loose ones are networked sandbox props
+  and explode (`FrostbiteDestructible`, `FrostbiteExplosive`, `FrostbiteGlass`). BF4's buildings come apart wall by wall
+  (`FrostbiteStructure`, see below). Small loose ones are networked sandbox props
   (`FrostbiteProps`). The level's logic (`FrostbiteLogic`) runs its timelines, so BF4's levolution (Siege of Shanghai's
   skyscraper, `mp_naval`'s storm) can be set off and reset from its menu.
 - **Lifts and prompts** - the logic's prompts (`GameInteractionEntityData` with a text id, like `ID_M_HUD_ELEVATOR`) are
@@ -229,6 +230,19 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   one set of shapes for everything, so what stays put collides as shots see it, less its leaves and its panes of glass, and
   what can move as things bump into it, since the engine moves only solid shapes. An object whose blueprint has no physics is
   passed through: decals, vines, heaps of dirt, the mountains and clouds on the horizon.
+- **How buildings come apart** (Battlefield 4) - a `BreakableModelEntityData` is a building or a wall whose mesh, collision
+  and blueprint number its pieces alike (`BreakablePartComponentData`). Which of them hold on to each other, and what each is
+  made of, is in a Havok Destruction resource beside the mesh (`{x}_physics_win32`, res type `4864737B`,
+  `Formats/Fb2013/StructureReader.cs`). The strengths in it are all zero: a piece's is its `HealthPercentage`, in points of
+  damage, and the material grid says what a hit counts for, so concrete shrugs off bullets and most grenades, a rocket
+  takes out the piece it hits, and C4 needs to be near. `FrostbiteStructure` puts the pieces in the whole's place at the first
+  hit that counts. One that breaks takes its glass with it, and where it's marked `DestroyNearbyStaticEntities` the fixed
+  objects standing on it, but for those marked `ExcludeFromNearbyObjectDestruction` (`FrostbiteFixture`): a radiator goes
+  whole, a mesh of all of a building's window frames part by part. The game works out which those are as it runs, and so does the
+  mount, by what fits in the piece and touches it. Pieces that nothing holds to a `Fixed` one any longer come down too, breaking
+  as they go. Each leaves its effects, bars and edges, and rubble: a `DebrisClusterData` is a mesh of lumps, of which the
+  Havok resource gives each piece its cluster and how many (`FrostbiteDebris`). Everything a break needs is read with the
+  level. Not read: the jagged models along a crack's edge, and the volumes that mask out a wall's paint around it.
 - **Menu name and thumbnail** - the level's description (`{level}/description_win32`) names it by string id
   (`ID_M_LEVELNAME_MP_SIEGE`), looked up in the game's English text (`Formats/Localization.cs`: `localization/fs_us_loc`,
   an `FsUITextDatabase` whose binary chunk lists (id hash, offset) pairs and byte strings, the hash being
