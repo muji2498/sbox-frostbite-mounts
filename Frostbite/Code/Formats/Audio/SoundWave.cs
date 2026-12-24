@@ -22,6 +22,7 @@ public sealed class SoundWave
 	readonly List<Guid> _chunks = new();
 	readonly AssetDatabase _db;
 	readonly Dictionary<int, byte[]> _chunkData = new();
+	readonly List<(Guid Language, int First, int Count)> _languages = new();
 
 	SoundWave( AssetDatabase db, string name, EbxObject root )
 	{
@@ -38,7 +39,28 @@ public sealed class SoundWave
 				LastLoop = Convert.ToInt32( v["LastLoopSegmentIndex"] ),
 				Chunk = Convert.ToInt32( v["ChunkIndex"] ),
 			} );
+		foreach ( var l in root.GetArray( "Localization" ).OfType<EbxObject>() )
+			if ( l["Language"] is EbxPointer { External: { } language } )
+				_languages.Add( (language.ClassGuid, Convert.ToInt32( l["FirstVariationIndex"] ), Convert.ToInt32( l["VariationCount"] )) );
 	}
+
+	IReadOnlyList<int> _takes;
+
+	/// <summary>
+	/// The variations in the game's default language, or every one for a wave without languages. Other languages' data may
+	/// not be installed.
+	/// </summary>
+	public IReadOnlyList<int> Takes => _takes ??= ReadTakes();
+
+	IReadOnlyList<int> ReadTakes()
+	{
+		if ( _languages.Count == 0 ) return Enumerable.Range( 0, Variations.Count ).ToList();
+		var language = _db.Extension( db => new DefaultLanguage( db.GetPartition( db.Conventions.AudioSystem ?? "" )?.Root?.GetObject( "DefaultLanguage" )?.InstanceGuid ) ).Id;
+		int spoken = Math.Max( 0, _languages.FindIndex( l => l.Language == language ) );
+		return Enumerable.Range( _languages[spoken].First, _languages[spoken].Count ).Where( v => v < Variations.Count ).ToList();
+	}
+
+	sealed record DefaultLanguage( Guid? Id );
 
 	public static SoundWave Load( AssetDatabase db, string name )
 	{

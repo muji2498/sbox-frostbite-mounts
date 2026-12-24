@@ -127,6 +127,7 @@ plays them with the clip, timed to the gun's reload time.
 **SWBF2** blasters play their fire sound through the same patch reader, with the game's deploy, aiming, dry fire and cooling
 sounds.
 
-Waves are EA SNR/SNS streams; PCM16 and EA-XAS are decoded, other codecs (EALayer3) aren't.
+Waves are EA SNR/SNS streams. Weapons and ambience use PCM16 and EA-XAS; speech is EALayer3 (MP3 granules in EA's own
+frames) in Battlefront II, and mostly Speex in Battlefield 4.
 Not modelled: the subwoofer feed, magazine rattle loops, the distance and indoor variants (others hear the close shot,
 attenuated by s&box), and the sniper bolt and pump sounds, which aren't cued from the bolt clip's sequence.

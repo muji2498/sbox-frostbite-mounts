@@ -127,7 +127,8 @@ public sealed class Mount : FrostbiteGameMount
 		var soldiers = Timed( RegisterSoldiers( context ), "soldiers" );
 		var levels = Timed( RegisterLevels( context ), "maps" );
 		var ambience = Timed( RegisterAmbience( context ), "ambient sounds" );
-		return $", {weapons}, {soldiers}, {levels} and {ambience}";
+		var speech = Timed( RegisterSpeech( context ), "lines of speech" );
+		return $", {weapons}, {soldiers}, {levels}, {ambience} and {speech}";
 	}
 
 	// Each army's kits as NPCs, their meshes rigged for the citizen that animates them.

@@ -21,7 +21,7 @@ public sealed class Mount : FrostbiteGameMount
 	protected override string RegisterGameContent( MountContext context )
 	{
 		RegisterDoorSounds( context );
-		return $", {RegisterWeapons( context )} weapons and {RegisterLevels( context, displayGrades: true )} maps";
+		return $", {RegisterWeapons( context )} weapons, {RegisterLevels( context, displayGrades: true )} maps and {RegisterSpeech( context )} lines of speech";
 	}
 
 	// What levels' doors play as they open and close. They're named for doors (sw02_planets_..._sfx_automaticdoubledoor_small_01).

@@ -110,6 +110,16 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		return count;
 	}
 
+	/// <summary>
+	/// Registers the lines the game's characters say, from <see cref="GameConventions.SpeechFolders"/>.
+	/// </summary>
+	protected int RegisterSpeech( MountContext context )
+	{
+		var lines = Database.FindByRootType( Conventions.SpeechFolders, "SoundWaveAsset" );
+		foreach ( var line in lines ) context.Add( ResourceType.Sound, FrostbiteSpeechLoader.PathOf( line ), new FrostbiteSpeechLoader( line ) );
+		return lines.Count;
+	}
+
 	// Textures this game shows for a level, tried after the loading screens in the level's own ui folder.
 	protected internal virtual IEnumerable<string> LevelThumbnails( string levelName, Frostbite.Levels.LevelDescription description ) => Array.Empty<string>();
 

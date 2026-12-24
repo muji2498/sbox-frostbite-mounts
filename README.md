@@ -32,11 +32,11 @@ for the host and admins. `frostbite_hud 0` turns off the games' own HUD and mini
 | [STAR WARS Battlefront II](https://store.steampowered.com/app/1237950) | `swbf2` | ⚠️ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | ⚠️ |
 | [Battlefield 4](https://store.steampowered.com/app/1238860) | `bf4` | ⚠️ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | ⚠️ |
 
-- **swbf2** - 15k models, 17k textures, 40 maps, and 79 blasters as Sandbox weapons with the game's first person
-  animation, sounds, HUD, soldier movement and combat roll. Materials come from the game's shader blocks.
-- **bf4** - base game, the expansions (`Update/Xpack*`) and the patch: 41 maps, each army's kits as NPCs, and 128 Sandbox
-  weapons - 112 guns, 12 launchers, the M67 and V40 grenades, C4 and claymores (stats from the game: fire rate and modes,
-  magazine, reload and deploy times, damage, the launchers' rounds).
+- **swbf2** - 15k models, 17k textures, 40 maps, 12k lines of speech, and 79 blasters as Sandbox weapons with the game's
+  first person animation, sounds, HUD, soldier movement and combat roll. Materials come from the game's shader blocks.
+- **bf4** - base game, the expansions (`Update/Xpack*`) and the patch: 41 maps, 3.4k lines of speech, each army's kits as
+  NPCs, and 128 Sandbox weapons - 112 guns, 12 launchers, the M67 and V40 grenades, C4 and claymores (stats from the
+  game: fire rate and modes, magazine, reload and deploy times, damage, the launchers' rounds).
 
 ## Features
 
@@ -92,6 +92,12 @@ objectives of the game mode.
 **Battlefield 4**'s soldiers are the US, RU and CN assault, engineer, support and recon kits. Each is the sandbox's combat
 NPC wearing the kit's own body, rigged onto the citizen skeleton (`Mounts/Bf4/CitizenRig.cs`).
 
+### Speech
+
+Every line the games' characters say is a sound at the game's own path, such as
+`mount://bf4/sound/vo/sp/sp_naval/{line}.vsnd`. Many lines were recorded more than once: the line plays its first take, and
+each take is below it by number (`{line}.vsnd/1.vsnd`, `{line}.vsnd/2.vsnd` and on).
+
 ## Known limitations
 
 - **Maps** - of the games' baked lighting only the light probes of Battlefield 4's rooms are read, and vehicles can't be driven.
@@ -101,7 +107,8 @@ NPC wearing the kit's own body, rigged onto the citizen skeleton (`Mounts/Bf4/Ci
 - **Anims** - of the games' third person body animation only Battlefront II's combat rolls are used.
 - **Weapons** - guns only have the optics they come with, and aiming doesn't slow the player. Guided missiles fly straight,
   the XM25 has no airburst, and the M320 only fires HE.
-- **Sounds** - EALayer3 isn't decoded, and guns have no distance or indoor variants.
+- **Sounds** - speech is in English only, without its subtitles, and the NPCs don't say theirs. Guns have no distance or
+  indoor variants.
 
 ## Layout
 
@@ -132,7 +139,7 @@ docs/                          how the formats, maps and weapons work
    registers its models and textures.
 4. Put the paths, names and limits its files don't state in a `GameConventions` (`Mounts/<Game>/Formats/`), returned from
    `Conventions`. Shared code reads those and never tests which game it's running for.
-5. Override `RegisterGameContent` to register its levels (`RegisterLevels`), weapons and sounds.
+5. Override `RegisterGameContent` to register its levels (`RegisterLevels`), speech (`RegisterSpeech`), weapons and sounds.
 
 Compression types handled: ZStd (0x0F), LZ4 (0x09), uncompressed. Oodle (later games) and ZLib aren't implemented.
 
@@ -156,6 +163,9 @@ It targets .NET 11. [docs/file-formats.md](docs/file-formats.md#frostbiteexplore
 
 Knowledge of Frostbite's file formats comes from [FrostyToolsuite](https://github.com/CadeEvs/FrostyToolsuite), and of
 Battlefield 4's terrain, baked light probes and Vbr-compressed animation from [Rime](https://github.com/ModdersLink/Rime).
+
+Its sound decoders build on [minimp3](https://github.com/lieff/minimp3), [Speex](https://github.com/xiph/speex) and
+[vgmstream](https://github.com/vgmstream/vgmstream).
 
 ## License
 
