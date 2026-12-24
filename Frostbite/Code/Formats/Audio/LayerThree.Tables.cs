@@ -10,6 +10,9 @@ sealed partial class LayerThree
 		new byte[] { 4, 4, 4, 4, 4, 4, 6, 6, 8, 8, 10, 12, 16, 20, 24, 28, 34, 42, 50, 54, 76, 158, 0 },
 		new byte[] { 4, 4, 4, 4, 4, 4, 6, 6, 6, 8, 10, 12, 16, 18, 22, 28, 34, 40, 46, 54, 54, 192, 0 },
 		new byte[] { 4, 4, 4, 4, 4, 4, 6, 6, 8, 10, 12, 16, 20, 24, 30, 38, 46, 56, 68, 84, 102, 26, 0 },
+		new byte[] { 6, 6, 6, 6, 6, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 38, 46, 52, 60, 68, 58, 54, 0 },
+		new byte[] { 6, 6, 6, 6, 6, 6, 8, 10, 12, 14, 16, 18, 22, 26, 32, 38, 46, 54, 62, 70, 76, 36, 0 },
+		new byte[] { 6, 6, 6, 6, 6, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 38, 46, 52, 60, 68, 58, 54, 0 },
 	};
 
 	static readonly byte[][] ShortBands =
@@ -17,26 +20,36 @@ sealed partial class LayerThree
 		ThreeOfEach( 0, 4, 4, 4, 4, 6, 8, 10, 12, 14, 18, 22, 30, 56 ),
 		ThreeOfEach( 0, 4, 4, 4, 4, 6, 6, 10, 12, 14, 16, 20, 26, 66 ),
 		ThreeOfEach( 0, 4, 4, 4, 4, 6, 8, 12, 16, 20, 26, 34, 42, 12 ),
+		ThreeOfEach( 0, 4, 4, 4, 6, 6, 8, 10, 14, 18, 26, 32, 42, 18 ),
+		ThreeOfEach( 0, 4, 4, 4, 6, 8, 10, 12, 14, 18, 24, 32, 44, 12 ),
+		ThreeOfEach( 0, 4, 4, 4, 6, 8, 10, 12, 14, 18, 24, 30, 40, 18 ),
 	};
 
-	// Mixed blocks start with eight long bands.
+	// Mixed blocks start with long bands, eight in MPEG-1 and six in MPEG-2.
 	static readonly byte[][] MixedBands =
 	{
 		ThreeOfEach( 8, 4, 6, 8, 10, 12, 14, 18, 22, 30, 56 ),
 		ThreeOfEach( 8, 4, 6, 6, 10, 12, 14, 16, 20, 26, 66 ),
 		ThreeOfEach( 8, 4, 6, 8, 12, 16, 20, 26, 34, 42, 12 ),
+		ThreeOfEach( 6, 6, 6, 8, 10, 14, 18, 26, 32, 42, 18 ),
+		ThreeOfEach( 6, 6, 8, 10, 12, 14, 18, 24, 32, 44, 12 ),
+		ThreeOfEach( 6, 6, 8, 10, 12, 14, 18, 24, 30, 40, 18 ),
 	};
 
 	static byte[] ThreeOfEach( int longBands, params byte[] widths )
 	{
 		var bands = new byte[longBands + widths.Length * 3 + 1];
-		Array.Copy( LongBands[0], bands, longBands );
+		Array.Copy( LongBands[longBands == 6 ? 3 : 0], bands, longBands );
 		for ( int i = 0; i < widths.Length * 3; i++ ) bands[longBands + i] = widths[i / 3];
 		return bands;
 	}
 
-	// How many bands share each run of scales, and the bits of a scale in the first two runs and the last two.
-	static readonly int[] LongRuns = { 6, 5, 5, 5 }, ShortRuns = { 9, 9, 6, 12 }, MixedRuns = { 8, 9, 6, 12 };
+	// How many bands share each run of scales, in MPEG-1 and then in the ways MPEG-2 splits them.
+	static readonly int[][] LongRuns = { new[] { 6, 5, 5, 5 }, new[] { 6, 5, 5, 5 }, new[] { 6, 5, 7, 3 }, new[] { 11, 10, 0, 0 } };
+	static readonly int[][] ShortRuns = { new[] { 9, 9, 6, 12 }, new[] { 9, 9, 9, 9 }, new[] { 9, 9, 12, 6 }, new[] { 18, 18, 0, 0 } };
+	static readonly int[][] MixedRuns = { new[] { 8, 9, 6, 12 }, new[] { 6, 9, 9, 9 }, new[] { 6, 9, 12, 6 }, new[] { 15, 18, 0, 0 } };
+
+	// The bits of a scale in MPEG-1's first two runs and its last two.
 	static readonly byte[] LowScaleBits = { 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4 };
 	static readonly byte[] HighScaleBits = { 0, 1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 2, 3 };
 

@@ -4,13 +4,13 @@ using System.Collections.Generic;
 namespace Frostbite.Audio;
 
 /// <summary>
-/// EA's EALayer3 sound: MPEG-1 Layer III granules, each in a small frame of its own rather than an MP3's. A frame can carry the
+/// EA's EALayer3 sound: MPEG Layer III granules, each in a small frame of its own rather than an MP3's. A frame can carry the
 /// plain samples of its granule too, so that a sound's start plays without waiting for the granules before it. Sounds of more
 /// than two channels take turns in ones and twos. The frame layout follows vgmstream.
 /// </summary>
 sealed class EaLayer3
 {
-	const int Mpeg1 = 3, JointStereo = 1, Mono = 3, SideBits = 59;
+	const int Mpeg2 = 2, Mpeg1 = 3, JointStereo = 1, Mono = 3;
 
 	sealed class Stream
 	{
@@ -86,18 +86,18 @@ sealed class EaLayer3
 	{
 		if ( at + 2 > end ) return false;
 		int header = data[at], version = header >> 6, rate = header >> 4 & 3, mode = header >> 2 & 3, stereo = header & 3;
-		if ( version != Mpeg1 || rate == 3 || (mode == Mono ? 1 : 2) != stream.Channels ) return false;
+		if ( version < Mpeg2 || rate == 3 || (mode == Mono ? 1 : 2) != stream.Channels ) return false;
 		if ( mode == JointStereo && (stereo & 1) != 0 ) return false;
 
 		int bit = at * 8 + 9;
 		bool isSecond = (data[at + 1] & 0x80) != 0;
 		var reuse = new int[stream.Channels];
-		if ( isSecond )
+		if ( isSecond && version == Mpeg1 )
 			for ( int c = 0; c < reuse.Length; c++, bit += 4 )
 				reuse[c] = (data[bit >> 3] << 8 | data[(bit >> 3) + 1]) >> (12 - (bit & 7)) & 15;
-		if ( bit + SideBits * stream.Channels > end * 8 ) return false;
+		if ( bit + (version == Mpeg1 ? 59 : 63) * stream.Channels > end * 8 ) return false;
 
-		stream.Decoder ??= new LayerThree( stream.Channels, rate );
+		stream.Decoder ??= new LayerThree( stream.Channels, version == Mpeg1 ? rate : 3 + rate );
 		return stream.Decoder.Decode( data, bit, end, reuse, mode == JointStereo && stereo == 2, stream.Samples );
 	}
 }

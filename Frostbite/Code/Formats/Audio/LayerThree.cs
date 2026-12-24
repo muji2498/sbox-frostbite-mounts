@@ -3,9 +3,9 @@ using System;
 namespace Frostbite.Audio;
 
 /// <summary>
-/// Decodes MPEG-1 Layer III sound, one or two channels, a granule of 576 samples at a time: spectral lines, Huffman coded in
-/// bands with a scale each, turned back into samples by a cosine transform and a filter bank. Granules are decoded in order.
-/// Intensity stereo isn't read. Adapted from minimp3.
+/// Decodes MPEG-1 and MPEG-2 Layer III sound, one or two channels, a granule of 576 samples at a time: spectral lines,
+/// Huffman coded in bands with a scale each, turned back into samples by a cosine transform and a filter bank. Granules are
+/// decoded in order. Intensity stereo isn't read. Adapted from minimp3.
 /// </summary>
 sealed partial class LayerThree
 {
@@ -34,19 +34,22 @@ sealed partial class LayerThree
 	const int MaxBands = 40, HistorySlots = 15;
 
 	readonly Channel[] _channels;
-	readonly byte[][] _longBands, _shortBands, _mixedBands;
 	readonly float[] _bandScale = new float[MaxBands], _scratch = new float[GranuleSamples];
 	readonly int _rate;
+	readonly bool _isMpeg2;
+
+	int MixedLongBands => _isMpeg2 ? 6 : 8;
 
 	byte[] _data;
 	int _at, _end;
 
-	/// <param name="rate">Which of 44100, 48000 and 32000 Hz the sound has, in the format's order.</param>
+	/// <param name="rate">Which rate the sound has: MPEG-1's 44100, 48000 and 32000 Hz, then MPEG-2's halves of them.</param>
 	public LayerThree( int channels, int rate )
 	{
 		_channels = new Channel[channels];
 		for ( int c = 0; c < channels; c++ ) _channels[c] = new Channel();
 		_rate = rate;
+		_isMpeg2 = rate >= 3;
 	}
 
 	/// <summary>
@@ -113,7 +116,7 @@ sealed partial class LayerThree
 		channel.Pairs = Read( 9 );
 		if ( channel.Pairs > GranuleSamples / 2 ) return false;
 		channel.Gain = Read( 8 );
-		channel.ScaleBits = Read( 4 );
+		channel.ScaleBits = Read( _isMpeg2 ? 9 : 4 );
 		channel.Block = Block.Normal;
 		channel.Mixed = false;
 
@@ -136,7 +139,7 @@ sealed partial class LayerThree
 			channel.RegionBands[2] = MaxBands;
 		}
 
-		channel.Boost = ReadFlag();
+		channel.Boost = _isMpeg2 ? channel.ScaleBits >= 500 : ReadFlag();
 		channel.CoarseScales = ReadFlag();
 		channel.FlatQuads = ReadFlag();
 		channel.Bands = (channel.Block != Block.Short ? LongBands : channel.Mixed ? MixedBands : ShortBands)[_rate];
@@ -147,15 +150,22 @@ sealed partial class LayerThree
 	void ReadScales( Channel channel, int reuse, bool midSide )
 	{
 		bool isShort = channel.Block == Block.Short;
-		int bands = !isShort ? 22 : channel.Mixed ? 38 : 39, longBands = !isShort ? 22 : channel.Mixed ? 8 : 0;
-		var runs = !isShort ? LongRuns : channel.Mixed ? MixedRuns : ShortRuns;
+		int longBands = !isShort ? 22 : !channel.Mixed ? 0 : MixedLongBands, bands = !isShort ? 22 : channel.Mixed ? longBands + 30 : 39;
+		int split = 0;
+		Span<int> bits = stackalloc int[4];
+		if ( _isMpeg2 ) split = 1 + SplitScaleBits( channel.ScaleBits, bits );
+		else
+		{
+			bits[0] = bits[1] = LowScaleBits[channel.ScaleBits];
+			bits[2] = bits[3] = HighScaleBits[channel.ScaleBits];
+		}
+		var runs = (!isShort ? LongRuns : channel.Mixed ? MixedRuns : ShortRuns)[split];
 		var scales = channel.Scales;
 
 		for ( int run = 0, band = 0; run < 4; band += runs[run++] )
 		{
 			if ( (reuse & 8 >> run) != 0 ) continue;
-			int bits = run < 2 ? LowScaleBits[channel.ScaleBits] : HighScaleBits[channel.ScaleBits];
-			for ( int i = 0; i < runs[run]; i++ ) scales[band + i] = Read( bits );
+			for ( int i = 0; i < runs[run]; i++ ) scales[band + i] = Read( bits[run] );
 		}
 
 		// The highest bands have no scale of their own.
@@ -171,6 +181,25 @@ sealed partial class LayerThree
 			else if ( !isShort && channel.Boost ) steps += HighBoost[band] << shift;
 			_bandScale[band] = MathF.Pow( 2, (gain - steps) / 4f );
 		}
+	}
+
+	// MPEG-2 packs the bits of each run's scales into one number, whose size also says how the bands are split into runs.
+	static int SplitScaleBits( int number, Span<int> bits )
+	{
+		if ( number < 400 )
+		{
+			(bits[0], bits[1], bits[2], bits[3]) = (number / 80, number / 16 % 5, number / 4 % 4, number % 4);
+			return 0;
+		}
+		if ( number < 500 )
+		{
+			number -= 400;
+			(bits[0], bits[1], bits[2], bits[3]) = (number / 20, number / 4 % 5, number % 4, 0);
+			return 1;
+		}
+		number -= 500;
+		(bits[0], bits[1], bits[2], bits[3]) = (number / 3, number % 3, 0, 0);
+		return 2;
 	}
 
 	void ReadLines( Channel channel, int end )
@@ -259,7 +288,7 @@ sealed partial class LayerThree
 		bool isShort = channel.Block == Block.Short;
 		int mixedSubbands = channel.Mixed ? 2 : 0, longSubbands = isShort ? mixedSubbands : Subbands;
 
-		if ( isShort ) Interleave( lines, longSubbands * SubbandLines, channel.Bands, channel.Mixed ? 8 : 0 );
+		if ( isShort ) Interleave( lines, longSubbands * SubbandLines, channel.Bands, channel.Mixed ? MixedLongBands : 0 );
 
 		// Neighbouring subbands leak into each other, which the encoder has undone.
 		for ( int edge = SubbandLines; edge < longSubbands * SubbandLines; edge += SubbandLines )
