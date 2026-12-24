@@ -33,6 +33,7 @@ public static class EaAudio
 	public const int CodecPcm16 = 2;
 	public const int CodecXas = 4;
 	public const int CodecLayer3 = 6;
+	public const int CodecSpeex = 9;
 
 	// PCM blocks hold 128 samples a frame, the channels' frames in turn.
 	public static PcmAudio Decode( byte[] data, int offset )
@@ -45,11 +46,12 @@ public static class EaAudio
 		int channels = (int)((info >> 18) & 0x3F) + 1;
 		int rate = (int)(info & 0x3FFFF);
 		int total = (int)(U32( data, offset + 8 ) & 0x3FFFFFFF);
-		if ( codec is not (CodecPcm16 or CodecXas or CodecLayer3) || rate <= 0 ) return null;
+		if ( codec is not (CodecPcm16 or CodecXas or CodecLayer3 or CodecSpeex) || rate <= 0 ) return null;
 
 		// Frames are whole, so the last one can end past the sound.
-		var samples = new List<short>( (total + LayerThree.GranuleSamples) * channels );
+		var samples = new List<short>( (total + SpeexDecoder.FrameSamples) * channels );
 		var layer3 = codec == CodecLayer3 ? new EaLayer3( channels ) : null;
+		var speex = codec == CodecSpeex ? new EaSpeex( channels ) : null;
 		int pos = offset + Math.Max( headerSize, 12 );
 		while ( pos + 8 <= data.Length && samples.Count < total * channels )
 		{
@@ -59,6 +61,10 @@ public static class EaAudio
 			if ( type == 0x44 && layer3 is not null )
 			{
 				if ( !layer3.Read( data, pos + 8, Math.Min( pos + size, data.Length ), samples ) ) break;
+			}
+			else if ( type == 0x44 && speex is not null )
+			{
+				if ( !speex.Read( data, pos + 8, Math.Min( pos + size, data.Length ), samples ) ) break;
 			}
 			else if ( type == 0x44 && codec == CodecXas )
 			{

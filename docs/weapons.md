@@ -128,6 +128,6 @@ plays them with the clip, timed to the gun's reload time.
 sounds.
 
 Waves are EA SNR/SNS streams. Weapons and ambience use PCM16 and EA-XAS; speech is EALayer3 (MP3 granules in EA's own
-frames) in Battlefront II, and mostly Speex, which isn't decoded, in Battlefield 4.
+frames) in Battlefront II, and mostly Speex in Battlefield 4.
 Not modelled: the subwoofer feed, magazine rattle loops, the distance and indoor variants (others hear the close shot,
 attenuated by s&box), and the sniper bolt and pump sounds, which aren't cued from the bolt clip's sequence.

@@ -101,7 +101,7 @@ NPC wearing the kit's own body, rigged onto the citizen skeleton (`Mounts/Bf4/Ci
 - **Anims** - of the games' third person body animation only Battlefront II's combat rolls are used.
 - **Weapons** - guns only have the optics they come with, and aiming doesn't slow the player. Guided missiles fly straight,
   the XM25 has no airburst, and the M320 only fires HE.
-- **Sounds** - Speex isn't decoded, and guns have no distance or indoor variants.
+- **Sounds** - speech is decoded but not mounted, and guns have no distance or indoor variants.
 
 ## Layout
 
@@ -157,7 +157,7 @@ It targets .NET 11. [docs/file-formats.md](docs/file-formats.md#frostbiteexplore
 Knowledge of Frostbite's file formats comes from [FrostyToolsuite](https://github.com/CadeEvs/FrostyToolsuite), and of
 Battlefield 4's terrain, baked light probes and Vbr-compressed animation from [Rime](https://github.com/ModdersLink/Rime).
 
-Its sound decoders build on [minimp3](https://github.com/lieff/minimp3) and
+Its sound decoders build on [minimp3](https://github.com/lieff/minimp3), [Speex](https://github.com/xiph/speex) and
 [vgmstream](https://github.com/vgmstream/vgmstream).
 
 ## License
