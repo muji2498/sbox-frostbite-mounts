@@ -60,6 +60,8 @@ static class Bf4Conventions
 
 		AnimationSetRoots = new[] { "levels/mp/" },
 		SoundRoots = new[] { "sound/", "xp" },
+		AudioSystem = "sound/audiosystem",
+		SpeechFolders = new[] { "sound/vo/" },
 		UiRoots = new[] { "ui/" },
 		UiFontCollections = new[] { "ui/static/fontcollection_en_fontmapcollectionwin32" },
 

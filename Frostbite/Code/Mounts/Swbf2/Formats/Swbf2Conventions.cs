@@ -16,6 +16,9 @@ static class Swbf2Conventions
 		SkippedLevelWords = new[] { "frontend", "rootlevel", "initialexperience" },
 		WeaponRoots = new[] { "gameplay/equipment/" },
 		SoundRoots = new[] { "sound/", "s", "a3/", "addons/" },
+		AudioSystem = "sound/system/audiosystem",
+		// The heroes' grunts and the emotes are kept with the characters.
+		SpeechFolders = new[] { "sound/vo/", "sound/sp/vo/", "sound/characters/shared/heroefforts/", "sound/characters/shared/emotes/" },
 
 		// Its shared rigs (a humanoid's, say) aren't named as skeletons: their folder finds them.
 		SkeletonRoots = new[] { "characters/rigs/" },

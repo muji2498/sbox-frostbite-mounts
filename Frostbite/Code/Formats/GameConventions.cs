@@ -130,6 +130,12 @@ public sealed record GameConventions
 	// What sound assets' references are looked up under; the default looks through every asset.
 	public string[] SoundRoots { get; init; } = { "" };
 
+	// The asset holding the game's default language; without it, a line in several plays in the first it lists.
+	public string AudioSystem { get; init; }
+
+	// Folders whose sound waves are the characters' voices, each a line with its takes.
+	public string[] SpeechFolders { get; init; } = Array.Empty<string>();
+
 	// Where UI assets (widgets, screens, flow graphs, texture mappings) are looked for; the default looks through every asset.
 	public string[] UiRoots { get; init; } = { "" };
 
