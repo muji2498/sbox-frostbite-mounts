@@ -61,8 +61,11 @@ public sealed class TerrainLayerMap
 	// A layer's place in a square on the way down the tree: what it holds, and whether that goes for the squares below.
 	readonly record struct Held( uint Value, bool Finest );
 
-	/// <summary>The map of the layers <paramref name="drawn"/>; null where the terrain has no masks of any.</summary>
-	internal static TerrainLayerMap Read( TerrainTree tree, IEnumerable<byte> drawn )
+	/// <summary>
+	/// The map of the layers <paramref name="drawn"/>, with the colour over them unless it isn't wanted; null where the terrain has no masks
+	/// of any.
+	/// </summary>
+	internal static TerrainLayerMap Read( TerrainTree tree, IEnumerable<byte> drawn, bool withColors = true )
 	{
 		if ( tree.Masks is null || tree.MasksPerSide is not (1 or 2) ) return null;
 		var layers = new SortedSet<byte>();
@@ -79,7 +82,7 @@ public sealed class TerrainLayerMap
 
 		var map = new TerrainLayerMap { Area = tree.MaskArea, ColorArea = tree.ColorArea, Layers = layers.ToArray() };
 		map.ReadMasks( tree, deepest );
-		map.ReadColors( tree );
+		if ( withColors ) map.ReadColors( tree );
 		return map;
 	}
 
@@ -213,15 +216,41 @@ public sealed class TerrainLayerMap
 	public (float[] Masks, int Lowest) At( float x, float z )
 	{
 		var masks = new float[Layers.Length];
-		int row = Row( x, z ), lowest = -1;
-		for ( int k = 0; k < masks.Length; k++ )
+		At( x, z, masks, out int lowest );
+		return (masks, lowest);
+	}
+
+	/// <summary>The same into <paramref name="masks"/>; gives a bit for each layer the square there has any of.</summary>
+	public uint At( float x, float z, Span<float> masks, out int lowest )
+	{
+		uint there = 0;
+		lowest = -1;
+		int row = Row( x, z );
+		for ( int k = 0; k < Layers.Length; k++ )
 		{
 			uint held = Index[row + k];
 			if ( (held & Lowest) != 0 ) lowest = k;
 			held &= ~Lowest;
+			if ( held != None ) there |= 1u << k;
 			masks[k] = held < Paged ? held : Sample( held - Paged, (x - Area.X) / Area.Size, (z - Area.Z) / Area.Size );
 		}
-		return (masks, lowest);
+		return there;
+	}
+
+	/// <summary>The colour laid over the ground at a place in the world, that of the nearest sample; grey, which changes nothing, where there's none.</summary>
+	public Vector3 ColorAt( float x, float z )
+	{
+		const int Block = 8;
+		var grey = new Vector3( 0.5f, 0.5f, 0.5f );
+		float u = (x - ColorArea.X) / ColorArea.Size, v = (z - ColorArea.Z) / ColorArea.Size;
+		if ( Colors is null || u < 0 || v < 0 || u >= 1 || v >= 1 ) return grey;
+		uint held = Index[ColorsAt + (int)(v * ColorSide) * ColorSide + (int)(u * ColorSide)];
+		if ( held < Paged ) return grey;
+		int page = (int)((held - Paged) / 16), inner = Colors.Page - 2 * Colors.Border;
+		float scale = 1 << (int)((held - Paged) % 16);
+		(u, v) = (u * scale, v * scale);
+		int atX = page % Colors.Across * Colors.Page + Colors.Border + (int)((u - MathF.Floor( u )) * inner), atY = page / Colors.Across * Colors.Page + Colors.Border + (int)((v - MathF.Floor( v )) * inner);
+		return Resources.TextureDecoder.Bc1Texel( Colors.Data, (atY / 4 * (Colors.Width / 4) + atX / 4) * Block, atY % 4 * 4 + atX % 4 );
 	}
 
 	int Row( float x, float z )

@@ -301,7 +301,8 @@ public sealed class FrostbiteShaderPrograms : Component
 		}
 		material.Set( "g_flProgram", (float)id );
 		// A colour map named as if its alpha cut it out can hold something else there, a rock's height say.
-		if ( program.Solid ) material.Set( "g_flAlphaTest", 0f );
+		// What's scattered over the ground says itself what's cut out of it.
+		if ( program.Solid || entry.Shader == FrostbiteMaterials.ScatterShaderPath && program.Kill >= 0 ) material.Set( "g_flAlphaTest", 0f );
 		material.Set( "g_flProgramLuminance", program.Glow is null ? Luminance : 1 );
 		material.Set( "g_flProgramGlow", program.Glow is null ? 0 : 1 );
 		// A movie's picture is its glow outright, which no colour of the material's scales.
@@ -322,6 +323,7 @@ public sealed class FrostbiteShaderPrograms : Component
 			renderer.Enabled = false;
 			renderer.Enabled = true;
 		}
+		foreach ( var cover in Scene.GetAllComponents<FrostbiteGroundCover>() ) cover.Redraw( moved );
 	}
 
 	const string ProgramInclude = "#include \"frostbite/frostbite_program.hlsl\"";

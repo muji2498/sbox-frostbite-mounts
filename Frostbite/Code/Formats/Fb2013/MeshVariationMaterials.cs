@@ -22,13 +22,14 @@ public sealed class MeshVariationMaterials : IMaterialSource
 
 	static readonly ConditionalWeakTable<AssetDatabase, Cache> Caches = new();
 
-	public IMeshMaterials Open( AssetDatabase db, string meshName, bool isWeapon, Action<string> log, uint variation = 0 ) => new Mesh( db, meshName, isWeapon, variation );
+	public IMeshMaterials Open( AssetDatabase db, string meshName, bool isWeapon, Action<string> log, uint variation = 0, Vector3? ground = null ) => new Mesh( db, meshName, isWeapon, variation, ground );
 	public bool ReadsShaderGraphs => true;
 	public void LoadShaders( AssetDatabase db, string level ) => LevelShaderDatabases.Of( db ).LoadLevel( level );
 	public IEnumerable<string> ShaderTextures( AssetDatabase db, string shader ) => LevelShaderDatabases.Of( db ).ShaderTextures( shader, withShared: true );
 	public SurfacePass TerrainPass( AssetDatabase db, string shader, bool near ) => LevelShaderDatabases.Of( db ).TerrainPass( shader, near );
 	public SurfacePass DecalPass( AssetDatabase db, string shader ) => LevelShaderDatabases.Of( db ).DecalPass( shader );
 	public SurfacePass WaterPass( AssetDatabase db, string shader ) => LevelShaderDatabases.Of( db ).WaterPass( shader );
+	public SurfacePass ScatterPass( AssetDatabase db, string shader ) => LevelShaderDatabases.Of( db ).TerrainPass( shader, true ) ?? LevelShaderDatabases.Of( db ).TerrainPass( shader, false );
 	public EbxObject DrawnMaterial( AssetDatabase db, string meshName, int materialId, uint variation = 0 ) => MeshVariationIndex.DrawnMaterial( db, meshName, materialId, variation );
 
 	public bool Redraws( AssetDatabase db, string levelFolder, string meshName, uint variation )
@@ -119,8 +120,17 @@ public sealed class MeshVariationMaterials : IMaterialSource
 	static MaterialRecipe ToMaterialRecipe( ShaderRecipe recipe ) => recipe is null ? null
 		: new MaterialRecipe( recipe.Scale, recipe.Taps.Select( t => new MaterialRecipeTap( t.Texture, t.Source, t.U, t.V, t.Channel, t.Mean, t.MeanRgb, t.Weight, t.Linear ) ).ToList() );
 
-	sealed class Mesh( AssetDatabase db, string meshName, bool isWeapon, uint variation ) : IMeshMaterials
+	sealed class Mesh( AssetDatabase db, string meshName, bool isWeapon, uint variation, Vector3? ground ) : IMeshMaterials
 	{
+		// The section's main pass, on the ground the mesh stands on, and what that is where it shows.
+		(uint Graph, SurfacePass Pass, string Ground)? Main( MeshSetSection section )
+		{
+			if ( LevelShaderDatabases.Of( db ).GraphPass( meshName, section.MaterialId, variation ) is not { } found ) return null;
+			return ground is { } color && found.Pass.ReadsGround ? (found.Graph, found.Pass.ReadBy( Fb2013GBuffer.ReadOn( color ) ), $"{color}") : (found.Graph, found.Pass, "");
+		}
+
+		public bool Shows( MeshSetSection section ) => Main( section ) is not { Pass.Unseen: true };
+
 		public bool ListsSectionTextures => false;
 		public bool ReadsShaderGraphs => !isWeapon;
 
@@ -152,9 +162,9 @@ public sealed class MeshVariationMaterials : IMaterialSource
 
 		public MaterialRecipe Recipe( MeshSetSection section, Func<string, SurfaceTexture> textures, Action<string> log )
 		{
-			if ( LevelShaderDatabases.Of( db ).GraphPass( meshName, section.MaterialId, variation ) is not { } found ) return null;
+			if ( Main( section ) is not { } found ) return null;
 			var vectors = Vectors( section );
-			var key = (found.Graph, string.Join( ";", vectors.OrderBy( v => v.Key, StringComparer.OrdinalIgnoreCase ).Select( v => $"{v.Key}={v.Value}" ) ));
+			var key = (found.Graph, found.Ground + string.Join( ";", vectors.OrderBy( v => v.Key, StringComparer.OrdinalIgnoreCase ).Select( v => $"{v.Key}={v.Value}" ) ));
 			return Caches.GetOrCreateValue( db ).Recipes.GetOrAdd( key, _ =>
 			{
 				var made = ShaderRecipe.Probe( found.Pass, textures, vectors, out var why );
@@ -183,9 +193,9 @@ public sealed class MeshVariationMaterials : IMaterialSource
 		public SurfaceShader Shader( MeshSetSection section, int sectionIndex, bool decal )
 		{
 			if ( isWeapon ) return null;
-			var shaders = LevelShaderDatabases.Of( db );
-			var main = shaders.GraphPass( meshName, section.MaterialId, variation );
-			if ( (decal ? main is null ? shaders.GraphDecal( meshName, section.MaterialId, variation ) : null : main) is not { } found ) return null;
+			var drawn = Main( section );
+			if ( decal ) drawn = drawn is null && LevelShaderDatabases.Of( db ).GraphDecal( meshName, section.MaterialId, variation ) is { } over ? (over.Graph, over.Pass, "") : null;
+			if ( drawn is not { } found ) return null;
 			return new SurfaceShader( () =>
 			{
 				var vectors = Vectors( section );
@@ -193,7 +203,7 @@ public sealed class MeshVariationMaterials : IMaterialSource
 				// A preset graph samples each mesh's own maps: they're part of what it is.
 				var key = string.Join( ";", vectors.OrderBy( v => v.Key, StringComparer.OrdinalIgnoreCase ).Select( v => $"{v.Key}={v.Value}" )
 					.Concat( own.OrderBy( v => v.Key, StringComparer.OrdinalIgnoreCase ).Select( v => $"{v.Key}={v.Value}" ) ) );
-				return new SurfaceShader.Source( $"{found.Graph:x8} {key}", new[] { found.Pass }, vectors, own );
+				return new SurfaceShader.Source( $"{found.Graph:x8} {found.Ground}{key}", new[] { found.Pass }, vectors, own );
 			} );
 		}
 

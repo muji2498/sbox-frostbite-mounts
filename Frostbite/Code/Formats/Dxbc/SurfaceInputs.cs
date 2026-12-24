@@ -57,6 +57,22 @@ public sealed class SurfaceInputs
 		return result;
 	}
 
+	/// <summary>
+	/// Reads a vertex shader only for the inputs that say how far its mesh has faded out of sight, by a constant of the engine's:
+	/// they're zero, as where it hasn't at all. Null when it can't be followed.
+	/// </summary>
+	public static SurfaceInputs ReadFaded( byte[] code, string fade )
+	{
+		if ( code is null || Sm4Shader.Read( code, 0 ) is not { } shader ) return null;
+		var vertex = Sm4Expressions.ReadVertex( shader );
+		if ( vertex.Failure is not null ) return null;
+		var result = new SurfaceInputs( vertex );
+		foreach ( int register in shader.Outputs.Where( o => o.SystemValue == 0 ).Select( o => o.Register ).Distinct() )
+			for ( int c = 0; c < 4; c++ )
+				if ( vertex.ReadsConstant( vertex.Outputs[register][c], fade ) ) result._still[(register, c)] = 0;
+		return result;
+	}
+
 	// Which of the world's axes a value is the place along; null for one that's made of more than that. The measure is the
 	// engine's own where it scales it, and a shader that wants the world's back has a constant for that, 1 where it isn't given.
 	int? WorldAxis( int node, Func<int, int, (VertexUse Use, int Component)> use )

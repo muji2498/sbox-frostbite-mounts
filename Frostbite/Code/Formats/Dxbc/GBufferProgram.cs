@@ -112,7 +112,9 @@ public sealed class GBufferProgram : IPixelProgram
 
 		// Every output the program can give; normal and smoothness are dropped if they read what the surface can't give.
 		var roots = new List<int>( albedo );
-		bool withNormal = normal[0] >= 0 && Clean( e, normal ) && classes.ContainsKey( (-10, 0) );
+		// One that takes the ground's normal for its own has no tangent frame.
+		bool given = pass.ReadsGround && normal[0] >= 0 && e.Reach( normal ).All( x => e.Nodes[x].Op != ScalarOp.Input );
+		bool withNormal = normal[0] >= 0 && Clean( e, normal ) && (given || classes.ContainsKey( (-10, 0) ));
 		if ( withNormal ) roots.AddRange( normal );
 		bool withSmoothness = smoothness >= 0 && Clean( e, new[] { smoothness } );
 		if ( withSmoothness ) roots.Add( smoothness );
@@ -236,6 +238,14 @@ public sealed class GBufferProgram : IPixelProgram
 		if ( name.Contains( "Levolution", StringComparison.OrdinalIgnoreCase ) ) return null;
 		if ( overrides?.TryGetValue( name, out var o ) == true || pass.Vectors.TryGetValue( name, out o ) ) return new[] { o.x, o.y, o.z, o.w };
 		return shader.Variables.FirstOrDefault( v => v.Name == variable ).Default;
+	}
+
+	/// <summary>Whether a pass drops every pixel whatever its textures hold, its constants as its graph gives them.</summary>
+	public static bool DropsAll( SurfacePass pass )
+	{
+		if ( pass.Read() is not { Stage: 0 } shader ) return false;
+		var e = Sm4Expressions.Read( shader, name => Constant( shader, pass, null, name ), pass.Alone ? pass.Textures.ContainsKey : null, pass.Inputs );
+		return e.Failure is null && e.IsConst( e.Kill ) && e.Kill != e.Zero;
 	}
 
 	/// <summary>

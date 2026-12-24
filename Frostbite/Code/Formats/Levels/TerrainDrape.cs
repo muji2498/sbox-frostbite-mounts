@@ -141,7 +141,10 @@ public sealed class TerrainDrape
 	}
 
 	// The ground's height at a place, null where there's none.
-	float? Height( float x, float z )
+	float? Height( float x, float z ) => Ground( x, z )?.Height;
+
+	/// <summary>The ground's height at a place, and the way it faces; null where there's none.</summary>
+	public (float Height, Vector3 Normal)? Ground( float x, float z )
 	{
 		if ( !_patches.TryGetValue( ((int)MathF.Floor( x / Square ), (int)MathF.Floor( z / Square )), out var patches ) ) return null;
 		foreach ( var patch in patches )
@@ -150,7 +153,9 @@ public sealed class TerrainDrape
 			int cells = patch.Samples - 1;
 			float u = (x - patch.X) / patch.Size * cells, v = (z - patch.Z) / patch.Size * cells;
 			int i = Math.Min( (int)u, cells - 1 ), j = Math.Min( (int)v, cells - 1 );
-			if ( new Cell( patch, i, j ) is { Hole: false } cell ) return cell.Height( u - i, v - j );
+			if ( new Cell( patch, i, j ) is not { Hole: false } cell ) continue;
+			var rise = u - i >= v - j ? cell.Second : cell.Third;
+			return (cell.Height( u - i, v - j ), new Vector3( -rise.X, patch.Size / cells, -rise.Z ).Normal);
 		}
 		return null;
 	}

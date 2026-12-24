@@ -15,7 +15,8 @@ public sealed class ShaderDatabase
 	public Dictionary<uint, List<string>> Textures { get; } = new();
 	public Dictionary<uint, Dictionary<string, Vector4>> Vectors { get; } = new();
 
-	// The main pass writes the G-buffer: unlit, four targets, no lightmap.
+	// The main pass writes the G-buffer: unlit, four targets, no lightmap. A mesh scattered over the ground may write its
+	// normal and albedo alone, two targets.
 	public Dictionary<uint, SurfacePass> Passes { get; } = new();
 
 	// What each graph's passes are, for surveys: their targets, "lightmap", "emission", "decal", "veil", "no textures named".
@@ -72,6 +73,8 @@ public sealed class ShaderDatabase
 		var blending = new Dictionary<(int, long), bool>();
 		var veils = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
 		var grounds = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
+		var scattered = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
+		var scattering = new Dictionary<(int, long), bool>();
 
 		for ( int t = 0; t < tables.Count && t < blockLists.Count; t++ )
 		{
@@ -90,7 +93,8 @@ public sealed class ShaderDatabase
 				long ps = (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * SolutionSize + 32 ) );
 				if ( t < pixelShaders.Count && ps >= 0 && ps < pixelShaders[t].Count )
 				{
-					vertices.TryAdd( (t, ps, block), (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * SolutionSize + 24 ) ) );
+					long vs = (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * SolutionSize + 24 ) );
+					vertices.TryAdd( (t, ps, block), vs );
 					if ( !gbuffer.TryGetValue( (t, ps), out var kind ) )
 					{
 						var peek = Dxbc.Sm4Shader.Peek( data, pixelShaders[t][(int)ps] );
@@ -110,6 +114,11 @@ public sealed class ShaderDatabase
 					else if ( kind.Targets == 3 )
 					{
 						if ( !grounds.TryGetValue( hash, out var uses ) ) grounds[hash] = uses = new();
+						uses[(t, ps, block)] = uses.GetValueOrDefault( (t, ps, block) ) + 1;
+					}
+					else if ( kind.Targets == 2 && Scatters( t, vs ) )
+					{
+						if ( !scattered.TryGetValue( hash, out var uses ) ) scattered[hash] = uses = new();
 						uses[(t, ps, block)] = uses.GetValueOrDefault( (t, ps, block) ) + 1;
 					}
 					else if ( named )
@@ -158,6 +167,14 @@ public sealed class ShaderDatabase
 			}
 		}
 
+		// Whether a vertex shader is one that places a mesh scattered over the ground, which the wind sways.
+		bool Scatters( int database, long shader )
+		{
+			if ( database >= vertexShaders.Count || shader < 0 || shader >= vertexShaders[database].Count ) return false;
+			if ( scattering.TryGetValue( (database, shader), out bool known ) ) return known;
+			return scattering[(database, shader)] = Sm4Shader.Peek( data, vertexShaders[database][(int)shader] )?.Variables.Any( v => v.Name == "windParams" ) == true;
+		}
+
 		SurfacePass MostUsed( Dictionary<(int Database, long Shader, long Block), int> uses, GBufferReader targets )
 		{
 			var (t, ps, block) = uses.OrderByDescending( u => u.Value ).First().Key;
@@ -165,11 +182,22 @@ public sealed class ShaderDatabase
 			var pass = new SurfacePass { Targets = targets, Code = data.AsSpan( at, Sm4Shader.SizeOf( data, at ) ).ToArray() };
 			foreach ( var (register, name, _) in BlockTextureRegisters( data, blockLists[t][(int)block] ) ) pass.Textures[(int)(register & 0xFF)] = name;
 			foreach ( var (register, _, name) in Sm4Shader.Peek( data, at )?.Textures ?? new() )
+			{
 				if ( MovieTextures.TryGetValue( name, out var plane ) ) pass.Textures.TryAdd( register, plane );
+				pass.ReadsGround |= Fb2013GBuffer.IsGround( name );
+			}
 			foreach ( var (name, value) in BlockVectors( data, blockLists[t][(int)block] ) ) pass.Vectors.TryAdd( name, value );
 			// A terrain's decal says what its vertices are. What the engine keeps of the ground under it, craters say, is taken to be empty.
-			if ( t < vertexShaders.Count && vertices[(t, ps, block)] is var vs && vs >= 0 && vs < vertexShaders[t].Count ) pass.Inputs = TerrainDecalReader.Inputs( data, vertexShaders[t][(int)vs] );
+			long vs = vertices[(t, ps, block)];
+			bool scatters = Scatters( t, vs );
+			if ( !scatters && t < vertexShaders.Count && vs >= 0 && vs < vertexShaders[t].Count ) pass.Inputs = TerrainDecalReader.Inputs( data, vertexShaders[t][(int)vs] );
 			pass.Alone = pass.Told = pass.Inputs is not null;
+			if ( scatters )
+			{
+				int from = vertexShaders[t][(int)vs];
+				pass.Inputs = SurfaceInputs.ReadFaded( data.AsSpan( from, Sm4Shader.SizeOf( data, from ) ).ToArray(), "fadeNearFar" );
+				pass.Unseen = GBufferProgram.DropsAll( pass );
+			}
 			if ( pass.Alone && targets == Fb2013GBuffer.ReadVeil && Dxbc.Sm4Shader.Peek( data, at ).Variables.Any( v => Fb2013GBuffer.EvenLight.ContainsKey( v.Name ) ) )
 			{
 				pass.Targets = Fb2013GBuffer.ReadLit;
@@ -185,7 +213,16 @@ public sealed class ShaderDatabase
 		foreach ( var (hash, uses) in passes )
 		{
 			db.Passes[hash] = MostUsed( uses, Fb2013GBuffer.Read );
+			if ( db.Passes[hash].ReadsGround ) db.Passes[hash].Targets = Fb2013GBuffer.ReadOn( Fb2013GBuffer.PlainGround );
 			db.Passes[hash].Glow = db.Emissions.GetValueOrDefault( hash );
+		}
+		foreach ( var (hash, uses) in scattered )
+		{
+			if ( db.Passes.ContainsKey( hash ) ) continue;
+			// The game's lower settings leave some of its textures out.
+			int Reads( (int Database, long Shader, long Block) use ) => Dxbc.Sm4Shader.Peek( data, pixelShaders[use.Database][(int)use.Shader] ).Textures.Count;
+			int most = uses.Keys.Max( Reads );
+			db.Passes[hash] = MostUsed( uses.Where( u => Reads( u.Key ) == most ).ToDictionary(), Fb2013GBuffer.ReadOn( Fb2013GBuffer.PlainGround ) );
 		}
 		foreach ( var (hash, uses) in grounds ) db.Grounds[hash] = MostUsed( uses, Fb2013GBuffer.ReadGround );
 		foreach ( var (hash, uses) in decals ) if ( !db.Passes.ContainsKey( hash ) ) db.Decals[hash] = MostUsed( uses, Fb2013GBuffer.Read );

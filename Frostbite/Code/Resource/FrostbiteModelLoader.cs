@@ -8,7 +8,7 @@ namespace FrostbiteMounts;
 /// <summary>
 /// Converts a Frostbite MeshSet into a model.
 /// </summary>
-sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameMount>
+sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameMount>
 {
 	public string AssetName { get; } = name;
 	Func<int, bool> _keep;
@@ -375,34 +375,12 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 				var decoded = db.DecodeSection( buffer, lod, section );
 				if ( _parts is not null && (decoded = MeshDecoder.KeepParts( decoded, _parts )) is null ) continue;
 				SheetOnSecondUv( decoded, graphs, section.MaterialId );
-				int n = decoded.Positions.Length;
-				var vertices = new ModelVertex[n];
-				var mins = new Vector3( float.MaxValue );
-				var maxs = new Vector3( float.MinValue );
-				for ( int i = 0; i < n; i++ )
-				{
-					var p = ConvertPosition( decoded.Positions[i] );
-					mins = Vector3.Min( mins, p );
-					maxs = Vector3.Max( maxs, p );
-					var normal = decoded.Normals is null ? Vector3.Up : ConvertDirection( decoded.Normals[i] );
-					var tan = decoded.Tangents is null ? new Vector4( 1, 0, 0, 1 ) : decoded.Tangents[i];
-					var tangent = ConvertDirection( new Vector3( tan.x, tan.y, tan.z ) );
-					vertices[i] = new ModelVertex
-					{
-						Position = p,
-						Normal = normal.Normal,
-						Tangent = new Vector4( tangent.Normal, tan.w ),
-						TexCoord = decoded.TexCoords0 is null ? Vector2.Zero : new Vector2( decoded.TexCoords0[i].x, decoded.TexCoords0[i].y ),
-						TexCoord2 = (decoded.TexCoords1 ?? decoded.TexCoords0) is { } uv2 ? new Vector2( uv2[i].x, uv2[i].y ) : Vector2.Zero,
-						Color = VertexColor( decoded.Colors, i ),
-						BlendWeights = new Color32( 255, 0, 0, 0 ),
-					};
-				}
+				var vertices = StaticVertices( decoded, out var bounds );
 
 				if ( !materialOf.TryGetValue( section.MaterialId, out var material ) )
 					materialOf[section.MaterialId] = material = CutOut( materials.Create( $"{ModelPath}/{section.MaterialName}_lod{level}_{s}", section, s, false, false ), graphs, section.MaterialId );
-				var mesh = new Mesh( material ) { Bounds = new BBox( mins, maxs ) };
-				mesh.CreateVertexBuffer( n, vertices.AsSpan() );
+				var mesh = new Mesh( material ) { Bounds = bounds };
+				mesh.CreateVertexBuffer( vertices.Length, vertices.AsSpan() );
 				mesh.CreateIndexBuffer( decoded.Indices.Length, decoded.Indices.AsSpan() );
 				builder.AddMesh( mesh, level );
 			}
@@ -410,6 +388,35 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 			builder.WithLodDistance( level, distances[level - 1] * Scale );
 		}
 		return count;
+	}
+
+	// A section's vertices, held by no bone.
+	static ModelVertex[] StaticVertices( DecodedSection decoded, out BBox bounds )
+	{
+		var vertices = new ModelVertex[decoded.Positions.Length];
+		var mins = new Vector3( float.MaxValue );
+		var maxs = new Vector3( float.MinValue );
+		for ( int i = 0; i < vertices.Length; i++ )
+		{
+			var p = ConvertPosition( decoded.Positions[i] );
+			mins = Vector3.Min( mins, p );
+			maxs = Vector3.Max( maxs, p );
+			var normal = decoded.Normals is null ? Vector3.Up : ConvertDirection( decoded.Normals[i] );
+			var tan = decoded.Tangents is null ? new Vector4( 1, 0, 0, 1 ) : decoded.Tangents[i];
+			var tangent = ConvertDirection( new Vector3( tan.x, tan.y, tan.z ) );
+			vertices[i] = new ModelVertex
+			{
+				Position = p,
+				Normal = normal.Normal,
+				Tangent = new Vector4( tangent.Normal, tan.w ),
+				TexCoord = decoded.TexCoords0 is null ? Vector2.Zero : new Vector2( decoded.TexCoords0[i].x, decoded.TexCoords0[i].y ),
+				TexCoord2 = (decoded.TexCoords1 ?? decoded.TexCoords0) is { } uv2 ? new Vector2( uv2[i].x, uv2[i].y ) : Vector2.Zero,
+				Color = VertexColor( decoded.Colors, i ),
+				BlendWeights = new Color32( 255, 0, 0, 0 ),
+			};
+		}
+		bounds = new BBox( mins, maxs );
+		return vertices;
 	}
 
 	// A mesh placed in levels whose glass breaks: not held, worn or driven, already broken glass, or debris.

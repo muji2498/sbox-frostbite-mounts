@@ -27,7 +27,7 @@ sealed partial class FrostbiteMaterials
 			var title = _host.Title;
 			var mount = _host.Ident;
 			var mesh = _meshName;
-			FrostbiteShaderPrograms.Add( _host.Ident, material, decal ? DecalShaderPath : ShaderPath, () =>
+			FrostbiteShaderPrograms.Add( _host.Ident, material, decal ? DecalShaderPath : Shader, () =>
 			{
 				var source = shader.Read();
 				return ((mount, source.Key), () =>

@@ -18,13 +18,17 @@ sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<Frostbi
 	static readonly ConcurrentDictionary<(string Mount, string Level), Task<List<FrostbiteTerrainDecalLoader.Part>>> ReadingDecals = new();
 
 	/// <summary>Starts reading a level's terrain on a worker thread, for its models' loads to take.</summary>
-	internal static void ReadAhead( string mount, string levelName, Frostbite.AssetDatabase db, string terrain )
+	internal static void ReadAhead( FrostbiteGameMount host, string levelName, Frostbite.AssetDatabase db, string terrain )
 	{
+		var mount = host.Ident;
 		// Handed over by the worker itself: the engine's own task comes back through the main thread, which waits on it.
 		var read = new TaskCompletionSource<List<FrostbiteTerrain.Cell>>();
 		var decals = new TaskCompletionSource<List<FrostbiteTerrainDecalLoader.Part>>();
+		var cover = new TaskCompletionSource<FrostbiteGroundCover.Cover>();
 		Reading[(mount, levelName)] = read.Task;
 		if ( db.Formats.TerrainDecals is not null ) ReadingDecals[(mount, levelName)] = decals.Task;
+		var quality = FrostbiteGroundCover.Quality;
+		if ( db.Formats.TerrainScatter is not null ) FrostbiteGroundCover.Register( mount, levelName, quality, cover.Task );
 		_ = GameTask.RunInThreadAsync( () =>
 		{
 			try
@@ -32,11 +36,13 @@ sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<Frostbi
 				var patches = TerrainReader.Read( db, terrain );
 				read.SetResult( FrostbiteTerrain.Geometry( patches ) );
 				decals.SetResult( FrostbiteTerrainDecalLoader.Geometry( db, terrain, patches ) );
+				cover.SetResult( FrostbiteGroundCover.Read( host, db, levelName, terrain, quality, patches ) );
 			}
 			catch ( Exception e )
 			{
 				read.TrySetException( e );
 				decals.TrySetException( e );
+				cover.TrySetException( e );
 			}
 		} );
 	}

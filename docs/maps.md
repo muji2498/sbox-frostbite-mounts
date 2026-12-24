@@ -185,6 +185,20 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   one model per level (`{level}_terrain_decals`), drawn with the game's own shaders over
   `frostbite_ground_decal.shader` and `frostbite_ground_water.shader`. This water is only seen: bodies that things float in
   are placed by the level.
+- **Grass and ground cover** (Battlefield 4) - grass, plants, stones, litter and pictures of far trees aren't placed one by
+  one: the terrain's `.visual` resource (`Formats/Fb2013/TerrainScatterReader.cs`) lists for each layer which meshes grow on
+  it, how thickly and how big, at each of the game's four settings. The terrain is halved into ever smaller squares, and a
+  mesh stands in those of its own levels while the camera is near enough to them; each level after its first adds more of it
+  closer by. How thickly things grow in a square comes from the layers' masks through the game's own mask shaders, run on
+  the processor (`Formats/Levels/TerrainGrowth.cs`), less what roads and other decals keep off.
+  `Formats/Levels/TerrainScatterer.cs` stands them on the ground there, the same each time, though not in the very places the
+  game has them: it draws lots by its own numbers. The `FrostbiteGroundCover` component does that on worker threads for the
+  squares round the camera while the game runs, and draws them as instances over `frostbite_scatter.shader`, which turns the
+  pictures of trees to the camera, sways them in the wind and shrinks them away at the end of their reach. How much of it
+  there is follows s&box's graphics quality, each preset being the game's setting of the same name, and changes with it
+  while a level is played. A mount can't read the preset, only the console variables it sets, so it goes by how many
+  cascades the shadow quality allows the sun (`r.shadows.csm.maxcascades`, one to four). The meshes' shaders take the
+  colour of the ground under them, given here as the mean of the layer's.
 - **Menu name and thumbnail** - the level's description (`{level}/description_win32`) names it by string id
   (`ID_M_LEVELNAME_MP_SIEGE`), looked up in the game's English text (`Formats/Localization.cs`: `localization/fs_us_loc`,
   an `FsUITextDatabase` whose binary chunk lists (id hash, offset) pairs and byte strings, the hash being

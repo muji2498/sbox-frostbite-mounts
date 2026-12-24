@@ -19,9 +19,14 @@ public static class Fb2013GBuffer
 		why = null;
 		int targets = e.Shader.Outputs.Count( o => o.Name == "SV_Target" );
 		if ( targets != 4 && targets != 2 ) { why = $"{targets} targets"; return null; }
+		return Read( e, targets == 2 );
+	}
+
+	static GBufferTargets Read( Sm4Expressions e, bool blended )
+	{
 		var o0 = e.Outputs[0];
 		var o1 = e.Outputs[1];
-		var result = new GBufferTargets { Blended = targets == 2 };
+		var result = new GBufferTargets { Blended = blended };
 		int two = e.Const( 2 ), minusOne = e.Const( -1 );
 		if ( result.Blended )
 		{
@@ -44,6 +49,38 @@ public static class Fb2013GBuffer
 		result.Smoothness = o0[3];
 		return result;
 	}
+
+	// Where the engine keeps the look of the ground: the square root of its colour, and its normal's x in alpha; then its
+	// normal's y in green, its smoothness in blue and its normal's z in alpha.
+	const string GroundColor = "texture_virtualTextureAtlas0", GroundNormal = "texture_virtualTextureAtlas1";
+
+	/// <summary>Whether a shader's texture is one the engine keeps the look of the ground in.</summary>
+	public static bool IsGround( string texture ) => texture is GroundColor or GroundNormal;
+
+	/// <summary>
+	/// The colour, linear, of ground that leaves what stands on it as its own textures have it: they're multiplied by twice
+	/// the square root of the ground's.
+	/// </summary>
+	public static readonly Vector3 PlainGround = new( 0.25f, 0.25f, 0.25f );
+
+	/// <summary>
+	/// Reads a pass that covers what's behind it, by four targets or by the first two of them, on level ground of a linear
+	/// <paramref name="color"/>.
+	/// </summary>
+	public static GBufferReader ReadOn( Vector3 color ) => ( Sm4Expressions e, out string why ) =>
+	{
+		why = null;
+		if ( e.Shader.Outputs.Count( o => o.Name == "SV_Target" ) is not (2 or 4) ) { why = "not a surface"; return null; }
+		var result = Read( e, false );
+		var ground = new Dictionary<int, Vector4>();
+		foreach ( var (register, _, name) in e.Shader.Textures )
+			if ( name == GroundColor ) ground[register] = new( MathF.Sqrt( color.x ), MathF.Sqrt( color.y ), MathF.Sqrt( color.z ), 0.5f );
+			else if ( name == GroundNormal ) ground[register] = new( 0, 1, 0, 0.5f );
+		var placed = e.Replace( result.Albedo.Concat( result.Normal ).Append( result.Smoothness ).ToArray(),
+			id => e.Nodes[id].Reads && ground.TryGetValue( e.Nodes[id].Register, out var held ) ? e.Const( held[e.Nodes[id].Channel] ) : null );
+		(result.Albedo, result.Normal, result.Smoothness) = (placed[..3], placed[3..6], placed[6]);
+		return result;
+	};
 
 	/// <summary>
 	/// Reads a pass that draws a decal into what a terrain's ground is drawn from: three targets, laid out for the

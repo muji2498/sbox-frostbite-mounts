@@ -38,7 +38,7 @@ public static class TerrainReader
 		return patches;
 	}
 
-	static TerrainTree Tree( AssetDatabase db, string terrainName, bool withLayers )
+	internal static TerrainTree Tree( AssetDatabase db, string terrainName, bool withLayers )
 	{
 		var terrain = db.GetPartition( terrainName )?.Root;
 		if ( terrain?.Type != "TerrainData" ) throw new InvalidOperationException( $"{terrainName} isn't terrain" );
