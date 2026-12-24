@@ -38,9 +38,9 @@ THE SOFTWARE.
 `Frostbite/Code/Formats/Levels/TerrainLayers.cs`, `Frostbite/Code/Formats/Fb2013/TerrainDecalReader.cs`,
 `Frostbite/Code/Formats/Levels/TerrainMaterials.cs`, `Frostbite/Code/Formats/Fb2013/TerrainScatterReader.cs`,
 `Frostbite/Code/Formats/Fb2013/EnlightenReader.cs`, `Frostbite/Code/Formats/Fb2013/EnlightenKey.cs`,
-`Frostbite/Code/Formats/Fb2013/HavokImage.cs` and `Frostbite/Code/Formats/Fb2013/CollisionReader.cs` are based on the Vbr
-animation codec, the terrain readers, the Enlighten readers and the Havok readers of
-[Rime](https://github.com/ModdersLink/Rime), rewritten for this project in 2026.
+`Frostbite/Code/Formats/Fb2013/HavokImage.cs`, `Frostbite/Code/Formats/Fb2013/CollisionReader.cs` and
+`Frostbite/Code/Formats/Fb2013/StructureReader.cs` are based on the Vbr animation codec, the terrain readers, the Enlighten
+readers and the Havok readers of [Rime](https://github.com/ModdersLink/Rime), rewritten for this project in 2026.
 
 Copyright (C) the Rime contributors. Licensed under the GNU General Public License, version 3: see [LICENSE](LICENSE).
 

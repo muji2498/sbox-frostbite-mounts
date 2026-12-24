@@ -97,6 +97,7 @@ static partial class Program
         if (mode == "terraindecals") { RunTerrainDecals(db, args.Skip(1).ToArray()); return; }
         if (mode == "terrainscatter") { RunTerrainScatter(db, args.Skip(1).ToArray()); return; }
         if (mode == "collision") { RunCollision(db, args.Skip(1).ToArray()); return; }
+        if (mode == "structures") { RunStructures(db, args.Skip(1).ToArray()); return; }
         if (mode == "groundmaterials") { RunGroundMaterials(db, args.Skip(1).ToArray()); return; }
         if (mode == "lightmaps") { RunLightmaps(db, args.Skip(1).ToArray()); return; }
         if (mode == "bakedprobes") { RunBakedProbes(db, args.Skip(1).ToArray()); return; }

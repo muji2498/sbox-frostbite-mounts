@@ -29,6 +29,9 @@ public sealed record FrostbiteFormats
 
 	// Null where what the game's objects collide as isn't read.
 	public ICollisionReader Collision { get; init; }
+
+	// Null where how the game's buildings come apart isn't read.
+	public IStructureReader Structures { get; init; }
 }
 
 public interface IBakedLightReader
