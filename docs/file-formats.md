@@ -82,6 +82,7 @@ dotnet run -c Release -- --game swbf2 programdb <filter> [folder]  # the engine'
 dotnet run -c Release -- --game swbf2 gradescan        # every visual environment's tonemap method and grading cubes, counted
 dotnet run -c Release -- --game swbf2 cuberamp <texture...>  # a grading cube's greys and the ramps of its edges
 dotnet run -c Release -- --game bf4 combatareas <level>  # a level's combat areas
+dotnet run -c Release -- --game bf4 bakedprobes [level...]  # the light baked into a level's probes, or every level's
 ```
 
 It targets .NET 11. There are many more commands; `Tests.cs` lists them all.
