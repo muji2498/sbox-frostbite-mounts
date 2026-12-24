@@ -33,6 +33,8 @@ struct VertexInput
 	#include "common/vertexinput.hlsl"
 	// the mesh's own vertex colour; a swaying mesh's holds how much the wind moves the vertex (r) and its phase (g)
 	float4 vColor : COLOR0 < Semantic( Color ); >;
+	// each of the mesh's surfaces to itself, for its part of a lightmap
+	float2 vLightmap : TEXCOORD2 < Semantic( None ); >;
 };
 
 struct PixelInput
@@ -40,7 +42,13 @@ struct PixelInput
 	#include "common/pixelinput.hlsl"
 	// the mesh's own vertex colour, for its material's program
 	float4 vMeshColor : TEXCOORD13;
+	// where in the level's lightmaps it's lit from, and by which place in them, -1 for none
+	centroid float2 vBakedUv : TEXCOORD11;
+	nointerpolation int nBakedPlace : TEXCOORD12;
 };
+
+#define FROSTBITE_LIGHTMAPPED 1
+#include "frostbite/frostbite_lightmap.hlsl"
 
 // a mesh's sway in the wind (its wiggle): x how much the wind moves it, y how fast it sways, z how far it bends over, w 1 when
 // its vertex colours say how much each vertex moves
@@ -81,6 +89,9 @@ float3 Sway( float3 positionOs, float4 color )
 {
 	PixelInput o = ProcessVertex( v );
 	o.vMeshColor = v.vColor;
+	o.nBakedPlace = LightmapPlaceOf( o.vVertexColor.rgb );
+	o.vBakedUv = LightmapUv( o.nBakedPlace, v.vLightmap );
+	o.vVertexColor.rgb = 1;
 	if ( g_vWiggle.x > 0 )
 	{
 		o.vPositionWs += Sway( v.vPositionOs.xyz, v.vColor );

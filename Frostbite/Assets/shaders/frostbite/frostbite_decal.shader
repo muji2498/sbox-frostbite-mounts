@@ -28,13 +28,21 @@ struct VertexInput
 {
 	#include "common/vertexinput.hlsl"
 	float4 vColor : COLOR0 < Semantic( Color ); >;
+	// each of the mesh's surfaces to itself, for its part of a lightmap
+	float2 vLightmap : TEXCOORD2 < Semantic( None ); >;
 };
 
 struct PixelInput
 {
 	#include "common/pixelinput.hlsl"
 	float4 vMeshColor : TEXCOORD13;
+	// where in the level's lightmaps it's lit from, and by which place in them, -1 for none
+	centroid float2 vBakedUv : TEXCOORD11;
+	nointerpolation int nBakedPlace : TEXCOORD12;
 };
+
+#define FROSTBITE_LIGHTMAPPED 1
+#include "frostbite/frostbite_lightmap.hlsl"
 
 #if ( PROGRAM == VFX_PROGRAM_VS )
 #include "common/vertex.hlsl"
@@ -43,6 +51,9 @@ struct PixelInput
 {
 	PixelInput o = ProcessVertex( v );
 	o.vMeshColor = v.vColor;
+	o.nBakedPlace = LightmapPlaceOf( o.vVertexColor.rgb );
+	o.vBakedUv = LightmapUv( o.nBakedPlace, v.vLightmap );
+	o.vVertexColor.rgb = 1;
 	return FinalizeVertex( o );
 }
 

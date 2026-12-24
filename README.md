@@ -48,7 +48,7 @@ below it.
 
 - **Materials** - the game's own pixel shaders, translated and compiled for s&box
 - **Lighting** - the level's sun, sky, fog, exposure, colour grading and lamps, interiors with their own, and indirect light
-  that needs no bake
+  that needs no bake: BF4's own lightmaps, light probes and reflections
 - **Ground** - BF4's terrain with all its layers, the roads, markings, tracks and rivers over it, and the grass, plants and
   stones scattered on it
 - **Effects** - water, particles, ambient sound by area, wind, sun flares and the movies on screens
@@ -102,7 +102,7 @@ each take is below it by number (`{line}.vsnd/1.vsnd`, `{line}.vsnd/2.vsnd` and 
 
 ## Known limitations
 
-- **Maps** - of the games' baked lighting only the light probes of Battlefield 4's rooms are read, and vehicles can't be driven.
+- **Maps** - the baked lighting of Battlefront II's maps isn't read, and vehicles can't be driven.
   Battlefront II's terrain isn't blended by its layer masks, and its campaign isn't loaded.
 - **NPCs** - Battlefield 4 only.
 - **Materials** - ones whose textures the game's data doesn't give are matched by name, and can pick the wrong texture.
@@ -164,7 +164,7 @@ It targets .NET 11. [docs/file-formats.md](docs/file-formats.md#frostbiteexplore
 ## Credits
 
 Knowledge of Frostbite's file formats comes from [FrostyToolsuite](https://github.com/CadeEvs/FrostyToolsuite), and of
-Battlefield 4's terrain, baked light probes and Vbr-compressed animation from [Rime](https://github.com/ModdersLink/Rime).
+Battlefield 4's terrain, baked light and Vbr-compressed animation from [Rime](https://github.com/ModdersLink/Rime).
 
 Its sound decoders build on [minimp3](https://github.com/lieff/minimp3), [Speex](https://github.com/xiph/speex) and
 [vgmstream](https://github.com/vgmstream/vgmstream).

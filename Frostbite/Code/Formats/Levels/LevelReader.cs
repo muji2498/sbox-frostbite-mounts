@@ -250,6 +250,10 @@ public sealed partial class LevelReader
 				if ( o.Get( "Enable", true ) && NameOf( o["EnlightenData"] ) is { } scene ) _lightScenes.Add( scene );
 				return;
 
+			case "IndirectCubeMapData":
+				ReadReflection( partition, o, parent );
+				return;
+
 			case "MovieEntityData":
 				if ( Movie is null && o["Movie"] is EbxPointer { External: { } shown } && _db.ResolveFileGuid( shown.FileGuid, "" ) is { } movieName )
 					Movie = new LevelMovie( movieName, o.Get( "IsLooping", false ) );

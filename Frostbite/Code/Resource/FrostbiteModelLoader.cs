@@ -90,6 +90,8 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 		[VertexLayout.TexCoord] public Vector2 TexCoord;
 		// The second UV set, or the first again.
 		[VertexLayout.TexCoord( 1 )] public Vector2 TexCoord2;
+		// Each surface to itself, for a mesh's part of a lightmap.
+		[VertexLayout.TexCoord( 2 )] public Vector2 LightmapUv;
 		[VertexLayout.Color] public Color32 Color;
 		[VertexLayout.BlendIndices] public Color32 BlendIndices;
 		[VertexLayout.BlendWeight] public Color32 BlendWeights;
@@ -239,6 +241,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 					Tangent = new Vector4( tangent.Normal, tan.w ),
 					TexCoord = decoded.TexCoords0 is null ? Vector2.Zero : new Vector2( decoded.TexCoords0[i].x, decoded.TexCoords0[i].y ),
 					TexCoord2 = (decoded.TexCoords1 ?? decoded.TexCoords0) is { } uv2 ? new Vector2( uv2[i].x, uv2[i].y ) : Vector2.Zero,
+					LightmapUv = decoded.LightmapUvs is { } own ? own[i] : Vector2.Zero,
 					Color = VertexColor( decoded.Colors, i ),
 					BlendWeights = new Color32( 255, 0, 0, 0 ),
 				};
@@ -411,6 +414,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 				Tangent = new Vector4( tangent.Normal, tan.w ),
 				TexCoord = decoded.TexCoords0 is null ? Vector2.Zero : new Vector2( decoded.TexCoords0[i].x, decoded.TexCoords0[i].y ),
 				TexCoord2 = (decoded.TexCoords1 ?? decoded.TexCoords0) is { } uv2 ? new Vector2( uv2[i].x, uv2[i].y ) : Vector2.Zero,
+				LightmapUv = decoded.LightmapUvs is { } own ? own[i] : Vector2.Zero,
 				Color = VertexColor( decoded.Colors, i ),
 				BlendWeights = new Color32( 255, 0, 0, 0 ),
 			};

@@ -23,10 +23,12 @@ public sealed class Fb2013TextureReader : TextureReader
 			// ARGB8888 names the packed word: the bytes are red, green, blue, alpha.
 			11 => TexFormat.RGBA8,
 			12 => TexFormat.R8,                    // L8
+			13 => TexFormat.R16,                   // L16
 			15 => TexFormat.RGBA16F,               // ABGR16F
 			16 => TexFormat.RGBA32F,               // ABGR32F
 			18 => TexFormat.R32F,
 			23 => TexFormat.RG8,
+			42 => TexFormat.RGB9E5,                // R9G9B9E5F
 			_ => TexFormat.Unknown,
 		};
 		t.NormalInAlphaGreen = f == 21;

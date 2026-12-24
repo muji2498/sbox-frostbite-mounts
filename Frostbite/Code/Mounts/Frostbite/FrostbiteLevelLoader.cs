@@ -148,6 +148,9 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			}
 		}
 
+		var lightmaps = AddBakedLight( root, level );
+		timer.Mark( "baked light" );
+
 		FrostbiteDestructible.Register( LevelKey, level.Destructibles );
 		var movers = AddMovers( root, level );
 		var doors = AddDoors( root, level, movers );
@@ -228,6 +231,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 					if ( mesh.ShaderValues is { Length: > 0 } && AddShaderValues( go, renderer, level, group.Key, mesh.ShaderValues, mesh.Variation ) )
 					{
 						if ( mesh.Ladder ) { AddLadder( go, model, !moves ); ladders++; }
+						lightmaps?.Light( go, mesh );
 						placed++;
 						continue;
 					}
@@ -240,6 +244,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 					else unplayed++;
 					if ( boat ) go.AddComponent<FrostbiteFloating>();
 				}
+				lightmaps?.Light( go, mesh );
 				if ( mesh.Ladder ) { AddLadder( go, model, !moves ); ladders++; }
 				if ( mesh.Explosive >= 0 ) AddExplosive( go, level.Explosives[mesh.Explosive], index );
 				if ( moves && level.Movers[mesh.Mover].Door is >= 0 and var door ) go.AddComponent<FrostbiteDoorHandle>().Door = doors[door];

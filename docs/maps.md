@@ -60,7 +60,19 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   `FrostbiteSkyOcclusion`. A level can name another platform's light too; the one that counts is of a scene its
   `DynamicEnlightenEntityData` loads. `FrostbiteBounceProbes` puts the light in its own grid, and traces what's under
   cover but in no room of the game's, or everything in the few levels whose light is all live and so has none baked. The
-  lightmaps, reflections and live light that Enlighten has beside the probes aren't read.
+  live light that Enlighten has beside the baked isn't read.
+- **Lightmaps** - what never moves in a BF4 level is lit from lightmaps in the same assets: how bright the light is (16 bits,
+  in sixteenths), the shares of it that are red and blue, the way it comes from, and how much of the sky is seen. The light
+  has the sky's in it, so it stands in for the flat ambient light, and only the sun and the lamps are added. A mesh has a UV
+  of its own for it (vertex usage 0x2A), and the scene the scale and offset of each placed mesh's part, by a hash of the
+  mesh asset's id and where it stands (`EnlightenKey`). `FrostbiteLightmaps` gives `frostbite_model.shader` the list of
+  parts, and each renderer's tint is its place in the list: nothing is coloured by it, and meshes alike are still drawn
+  together. It lights the level while it's played; a level the mount has baked itself keeps that bake.
+- **Reflections** - a level's `IndirectCubeMapData` are boxes round its rooms, each reflecting a cubemap taken from its middle,
+  along the box's own axes. The baked light lists the cubemaps in the order the level loads the boxes, and doesn't say whose
+  each is: `LevelReader.ReadReflections` pairs the lists where they agree on how wide every cubemap is, or else each layer's
+  boxes where those widths come one after another in just one place, and leaves out the rest. They're the engine's
+  `EnvmapProbe`s, so everything it lights reflects them.
 - **Live indirect light** - SWBF2's baked light isn't read. A game with `LiveIndirectLight` gets
   `FrostbiteIndirectLight` in its place (DDGI): light probes cast rays through the level's collision every frame,
   gathering the sky, the sun and the lamps on what they hit and the light the probes there already have, and fill the engine's
@@ -208,6 +220,6 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   the event's quick match image. Both show in the main menu's map picker. Battlefront II has no picture of any map, so
   its maps are listed without one.
 
-Not read yet: the layer masks of Battlefront II's terrain, its baked lighting, Battlefield 4's lightmaps, and vehicles
-beyond their models, which can't be driven. Materials in neither a mesh variation nor the shader database fall back to name
+Not read yet: the layer masks of Battlefront II's terrain, its baked lighting, and vehicles beyond their models, which
+can't be driven. Materials in neither a mesh variation nor the shader database fall back to name
 matching and can pick a window atlas or glass mask.

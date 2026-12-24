@@ -4,6 +4,8 @@
 #ifndef FROSTBITE_DECAL_HLSL
 #define FROSTBITE_DECAL_HLSL
 
+#include "frostbite/frostbite_indirect.hlsl"
+
 float4 ShadeDecal( PixelInput i, ProgramResult program )
 {
 	// a glow counts in full however little of the surface is there, so it's lit as a little at least
@@ -23,6 +25,8 @@ float4 ShadeDecal( PixelInput i, ProgramResult program )
 	m.WorldTangentU = i.vTangentUWs;
 	m.WorldTangentV = i.vTangentVWs;
 	m.TextureCoords = i.vTextureCoords.xy;
+
+	LightIndirectly( m, i );
 
 	return float4( ShadingModelStandard::Shade( i, m ).rgb * there, 1 - program.Through );
 }

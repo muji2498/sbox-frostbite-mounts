@@ -16,7 +16,7 @@ public enum TexFormat
 {
 	Unknown,
 	BC1, BC2, BC3, BC4, BC5, BC6H, BC7,
-	RGBA8, BGRA8, R8, RG8, RGBA16F, RGBA32F, R32F,
+	RGBA8, BGRA8, R8, RG8, R16, RGBA16F, RGBA32F, R32F, RGB9E5,
 }
 
 /// <summary>
@@ -53,8 +53,8 @@ public sealed class TextureResource
 	public static int BytesPerPixel( TexFormat f ) => f switch
 	{
 		TexFormat.R8 => 1,
-		TexFormat.RG8 => 2,
-		TexFormat.RGBA8 or TexFormat.BGRA8 or TexFormat.R32F => 4,
+		TexFormat.RG8 or TexFormat.R16 => 2,
+		TexFormat.RGBA8 or TexFormat.BGRA8 or TexFormat.R32F or TexFormat.RGB9E5 => 4,
 		TexFormat.RGBA16F => 8,
 		TexFormat.RGBA32F => 16,
 		_ => 0

@@ -32,6 +32,10 @@ public interface IBakedLightReader
 {
 	// The grids of probes the light was baked into, those that count over others first; none where the asset holds no light.
 	IReadOnlyList<BakedProbeGrid> ReadProbes( AssetDatabase db, LevelBakedLight baked );
+	// The light baked onto the meshes' surfaces; null where the asset holds none.
+	LevelLightmap ReadLightmap( AssetDatabase db, LevelBakedLight baked );
+	// The names of the pictures its rooms reflect, in the order the level lists the rooms.
+	IReadOnlyList<string> ReadReflections( AssetDatabase db, LevelBakedLight baked );
 }
 
 public interface IMeshSetReader
