@@ -149,6 +149,10 @@ public sealed record GameConventions
 	// the round that dealt it against the prop's.
 	public bool MaterialGridDamage { get; init; }
 
+	// The surface each of the game's numbered materials steps and sounds like, by the engine's name for it; those left out are the
+	// default one, which is concrete's.
+	public IReadOnlyDictionary<int, string> MaterialSurfaces { get; init; }
+
 	// Whether a prop with a wreck standing in for it (a car blown up whole, say) keeps its sturdy pieces at their last
 	// state rather than leave holes.
 	public bool WreckHoldsPieces { get; init; }

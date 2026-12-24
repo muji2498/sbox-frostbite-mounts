@@ -34,7 +34,7 @@ sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<Frostbi
 			try
 			{
 				var patches = TerrainReader.Read( db, terrain );
-				read.SetResult( FrostbiteTerrain.Geometry( patches ) );
+				read.SetResult( FrostbiteTerrain.Geometry( patches, FrostbiteTerrain.Materials( db, terrain ) ) );
 				decals.SetResult( FrostbiteTerrainDecalLoader.Geometry( db, terrain, patches ) );
 				cover.SetResult( FrostbiteGroundCover.Read( host, db, levelName, terrain, quality, patches ) );
 			}
@@ -71,8 +71,8 @@ sealed class FrostbiteTerrainLoader( string levelName ) : ResourceLoader<Frostbi
 			if ( TerrainOf( Host, levelName ) is not { } terrain ) return Model.Error;
 
 			var cells = Reading.TryRemove( (Host.Ident, levelName), out var reading ) ? reading.Result
-				: FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain ) );
-			return FrostbiteTerrain.Build( NameOf( levelName ), cells, Material( terrain ) ) ?? Model.Error;
+				: FrostbiteTerrain.Geometry( TerrainReader.Read( db, terrain ), FrostbiteTerrain.Materials( db, terrain ) );
+			return FrostbiteTerrain.Build( NameOf( levelName ), cells, Material( terrain ), db.Conventions ) ?? Model.Error;
 		}
 		catch ( Exception e )
 		{

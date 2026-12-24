@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Frostbite;
 using Frostbite.Levels;
 using Frostbite.Resources;
 
@@ -49,14 +50,30 @@ static class FrostbiteTerrain
 
 	static bool InHole( bool[] holes, int a, int b, int c, int d ) => holes[a] || holes[b] || holes[c] || holes[d];
 
-	/// <summary>One model's worth of terrain, ready to hand to the GPU and physics.</summary>
-	public sealed record Cell( FrostbiteModelLoader.ModelVertex[] Vertices, int[] Indices, List<Vector3> CollisionPoints, List<int> CollisionIndices, BBox Bounds );
+	/// <summary>
+	/// One model's worth of terrain, ready to hand to the GPU and physics. Its collision has the material of each of its triangles, where the
+	/// terrain's are read.
+	/// </summary>
+	public sealed record Cell( FrostbiteModelLoader.ModelVertex[] Vertices, int[] Indices, List<Vector3> CollisionPoints, List<int> CollisionIndices,
+		List<byte> CollisionMaterials, BBox Bounds );
 
 	/// <summary>The terrain's geometry, cell by cell. Touches nothing of the engine's, so it can run on any thread.</summary>
-	public static List<Cell> Geometry( IReadOnlyList<TerrainPatch> patches )
+	public static List<Cell> Geometry( IReadOnlyList<TerrainPatch> patches, TerrainMaterials materials )
 	{
 		var drawn = Drawn( patches );
-		return patches.GroupBy( CellAt ).Select( c => CellOf( c.ToList(), drawn ) ).Where( c => c is not null ).ToList();
+		return patches.GroupBy( CellAt ).Select( c => CellOf( c.ToList(), drawn, materials ) ).Where( c => c is not null ).ToList();
+	}
+
+	/// <summary>What the ground is made of; null in games whose materials' surfaces aren't known, and where it can't be read.</summary>
+	public static TerrainMaterials Materials( AssetDatabase db, string terrain )
+	{
+		if ( db.Conventions.MaterialSurfaces is null ) return null;
+		try { return TerrainMaterials.Read( db, terrain ); }
+		catch ( Exception e )
+		{
+			db.Log?.Invoke( $"couldn't read {terrain}'s materials: {e.Message}" );
+			return null;
+		}
 	}
 
 	static (float, float) CellAt( TerrainPatch patch ) => (MathF.Floor( patch.X / CellSize ), MathF.Floor( patch.Z / CellSize ));
@@ -102,26 +119,30 @@ static class FrostbiteTerrain
 		return drops;
 	}
 
-	public static Model Build( string name, IReadOnlyList<Cell> cells, Material material )
+	public static Model Build( string name, IReadOnlyList<Cell> cells, Material material, GameConventions conventions )
 	{
 		if ( cells.Count == 0 ) return null;
 		var builder = Model.Builder.WithName( name );
+		var surfaces = new FrostbiteSurfaces( builder, conventions );
 		foreach ( var cell in cells )
 		{
 			var mesh = new Mesh( material ) { Bounds = cell.Bounds };
 			mesh.CreateVertexBuffer( cell.Vertices.Length, cell.Vertices.AsSpan() );
 			mesh.CreateIndexBuffer( cell.Indices.Length, cell.Indices.AsSpan() );
-			builder.AddMesh( mesh ).AddCollisionMesh( cell.CollisionPoints, cell.CollisionIndices );
+			builder.AddMesh( mesh );
+			if ( cell.CollisionMaterials is null ) builder.AddCollisionMesh( cell.CollisionPoints, cell.CollisionIndices );
+			else builder.AddCollisionMesh( cell.CollisionPoints, cell.CollisionIndices, surfaces.Of( cell.CollisionMaterials ) );
 		}
 		return FrostbiteMaterials.Anchor( builder.Create(), material );
 	}
 
-	static Cell CellOf( List<TerrainPatch> patches, IReadOnlyList<TerrainPatch> drawn )
+	static Cell CellOf( List<TerrainPatch> patches, IReadOnlyList<TerrainPatch> drawn, TerrainMaterials materials )
 	{
 		var vertices = new List<FrostbiteModelLoader.ModelVertex>();
 		var indices = new List<int>();
 		var collisionPoints = new List<Vector3>();
 		var collisionIndices = new List<int>();
+		var collisionMaterials = materials is null ? null : new List<byte>();
 		var mins = new Vector3( float.MaxValue );
 		var maxs = new Vector3( float.MinValue );
 
@@ -144,6 +165,10 @@ static class FrostbiteTerrain
 					int a = j * n + i;
 					if ( InHole( collisionHoles, a, a + 1, a + n, a + n + 1 ) ) continue;
 					foreach ( var index in Quad( a, a + 1, a + n, a + n + 1 ) ) collisionIndices.Add( collisionFirst + index );
+					if ( materials is null ) continue;
+					byte ground = (byte)materials.At( coarse.X + (i + 0.5f) * step, coarse.Z + (j + 0.5f) * step );
+					collisionMaterials.Add( ground );
+					collisionMaterials.Add( ground );
 				}
 		}
 
@@ -212,7 +237,7 @@ static class FrostbiteTerrain
 		}
 
 		if ( indices.Count == 0 ) return null;
-		return new Cell( vertices.ToArray(), indices.ToArray(), collisionPoints, collisionIndices, new BBox( mins, maxs ) );
+		return new Cell( vertices.ToArray(), indices.ToArray(), collisionPoints, collisionIndices, collisionMaterials, new BBox( mins, maxs ) );
 	}
 
 	// Its triangles meet along the line from a to d, as those of the game's terrain do.

@@ -8,6 +8,34 @@ namespace FrostbiteMounts.Bf4;
 /// </summary>
 static class Bf4Conventions
 {
+	// The materials that things and the ground are made of, by what their small impacts look like (fx_impact_s_gravel, say). Concrete,
+	// stone, tarmac and plaster are the default surface; vehicles' armours are all metal.
+	static IReadOnlyDictionary<int, string> Surfaces
+	{
+		get
+		{
+			var surfaces = new Dictionary<int, string>();
+			void Add( string surface, params int[] materials )
+			{
+				foreach ( int material in materials ) surfaces[material] = surface;
+			}
+			Add( "metal", 3, 34, 35, 36, 38, 39, 40, 41, 42, 43, 44, 47, 48, 94, 96, 97, 115, 121, 130, 132, 152, 160, 162, 170, 171, 202, 213 );
+			Add( "metal.sheet", 4, 93, 95 );
+			Add( "wood", 12, 87 );
+			Add( "glass", 9, 173, 212 );
+			Add( "plastic", 8, 206 );
+			Add( "plastic.sheet", 137 );
+			Add( "ceramic", 148 );
+			Add( "cardboard", 91, 200 );
+			Add( "fabric", 14, 92, 116, 174 );
+			Add( "flesh", 64, 65, 89, 151, 161 );
+			Add( "dirt", 10, 11, 18, 133, 167 ); // gravel, sand, mud, dirt and snow
+			Add( "grass", 15, 19, 20, 101, 131, 168, 198 ); // foliage and leaves too
+			Add( "water", 17, 117 );
+			return surfaces;
+		}
+	}
+
 	// Built per mount: hot reload keeps static fields, so a stored instance would keep an older build's values.
 	public static GameConventions Value => new()
 	{
@@ -67,6 +95,7 @@ static class Bf4Conventions
 
 		DestructibleDamagePerHealth = 100,
 		MaterialGridDamage = true,
+		MaterialSurfaces = Surfaces,
 		WreckHoldsPieces = true,
 		SunFlareIntensity = 2,
 

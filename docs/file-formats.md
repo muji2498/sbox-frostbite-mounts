@@ -86,6 +86,7 @@ dotnet run -c Release -- --game swbf2 sounddecode <folder> [count]  # decode sou
 dotnet run -c Release -- --game swbf2 cuberamp <texture...>  # a grading cube's greys and the ramps of its edges
 dotnet run -c Release -- --game bf4 combatareas <level>  # a level's combat areas
 dotnet run -c Release -- --game bf4 bakedprobes [level...]  # the light baked into a level's probes, or every level's
+dotnet run -c Release -- --game bf4 groundmaterials [level...]  # what a level's ground is made of, or every level's, and the surface it steps like
 dotnet run -c Release -- --game bf4 lightmaps [level...]  # a level's lightmaps, how many of its meshes have a place in them, and the rooms that reflect themselves, or every level's
 ```
 

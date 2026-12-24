@@ -35,9 +35,15 @@ public sealed class MaterialGrid
 	}
 
 	/// <summary>
-	/// A material's index from its packed MaterialDecl: the top byte. Its other bits are flags and a property index.
+	/// How a thing takes hits, from its packed MaterialDecl: the index of its physics property, its top byte, which the damage relations go by.
 	/// </summary>
 	public static int IndexOf( uint packed ) => (int)(packed >> 24);
+
+	/// <summary>
+	/// What a thing is made of, from its packed MaterialDecl: the index of its physics material, the byte below the top one, which the
+	/// sounds, effects and decals go by. The low bits are flags.
+	/// </summary>
+	public static int MaterialOf( uint packed ) => (int)(packed >> 16) & 0xFF;
 
 	/// <summary>
 	/// What a hit by <paramref name="attacker"/> does to <paramref name="target"/> (material indices).

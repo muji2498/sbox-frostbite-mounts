@@ -59,7 +59,8 @@ sealed class TerrainTree
 
 	public static readonly (int X, int Z)[] Quadrants = { (0, 0), (1, 0), (1, 1), (0, 1) };
 
-	const int HeaderSize = 26, HeightTree = 0, MaskTree = 1, ColorTree = 2, LastTree = 0xFF;
+	public const int HeightTree = 0, MaskTree = 1, ColorTree = 2, MaterialTree = 3;
+	const int HeaderSize = 26, LastTree = 0xFF;
 
 	// Offsets in the height tree.
 	const int WidthAt = 0, ScaleAt = 16, MinMaxDepthAt = 33, OccluderDepthAt = 37, DensityWidthAt = 41, BorderAt = 73, RootAt = 77;
@@ -99,14 +100,8 @@ sealed class TerrainTree
 	public TerrainTree( AssetDatabase db, byte[] tree, bool withLayers = false )
 	{
 		(_db, _tree) = (db, tree);
-		int heights = -1, masks = -1, colors = -1;
-		for ( _at = HeaderSize; _tree[_at] != LastTree; _at += 5 + Int( _at + 1 ) )
-		{
-			if ( _tree[_at] == HeightTree ) heights = _at + 5;
-			else if ( withLayers && _tree[_at] == MaskTree ) masks = _at + 5;
-			else if ( withLayers && _tree[_at] == ColorTree ) colors = _at + 5;
-		}
-		int streaming = _at + 1;
+		int heights = Find( tree, HeightTree ), masks = withLayers ? Find( tree, MaskTree ) : -1, colors = withLayers ? Find( tree, ColorTree ) : -1;
+		int streaming = Find( tree, LastTree );
 		if ( heights < 0 ) throw new InvalidOperationException( "the terrain has no heights" );
 
 		Width = Int( heights + WidthAt );
@@ -140,6 +135,19 @@ sealed class TerrainTree
 		}
 		_at = streaming;
 		ReadChunks( Root, Masks, Colors );
+	}
+
+	/// <summary>
+	/// Where one of the quadtrees starts, -1 where there's none of its kind; for <see cref="LastTree"/>, where the streaming tree does.
+	/// Each is after its kind, a byte, and its length.
+	/// </summary>
+	public static int Find( byte[] tree, int kind )
+	{
+		for ( int at = HeaderSize; ; at += 5 + BitConverter.ToInt32( tree, at + 1 ) )
+		{
+			if ( tree[at] == LastTree ) return kind == LastTree ? at + 1 : -1;
+			if ( tree[at] == kind ) return at + 5;
+		}
 	}
 
 	(float X, float Z, float Size) Area( int at ) => (Float( at ), Float( at + 4 ), Float( at + 8 ) - Float( at ));

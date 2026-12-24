@@ -211,6 +211,15 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   while a level is played. A mount can't read the preset, only the console variables it sets, so it goes by how many
   cascades the shadow quality allows the sun (`r.shadows.csm.maxcascades`, one to four). The meshes' shaders take the
   colour of the ground under them, given here as the mean of the layer's.
+- **What the ground is made of** (Battlefield 4) - the material tree (`Formats/Levels/TerrainMaterials.cs`) has a grid of
+  materials for each of its squares, a sample a metre on most maps, run-length encoded with four bits to a sample. They
+  pick from up to 16 materials listed after the squares, each a packed `MaterialDecl`: its second byte from the top is the
+  material's number, the same in every level, and the top one the physics property that damage goes by. The level's
+  material grid (`{level}/materialgrid_win32`) doesn't name them, but gives each pair the effects and sounds of one hitting
+  the other, and those say what they are (`fx_impact_s_gravel`). `Bf4Conventions.MaterialSurfaces` gives each number the
+  engine's surface nearest to it, and each triangle of the terrain's collision has its own, so steps and impacts on grass,
+  dirt and tarmac sound and look different. The engine has none for sand, gravel, mud or snow, which are dirt, and
+  concrete's is its default one.
 - **Menu name and thumbnail** - the level's description (`{level}/description_win32`) names it by string id
   (`ID_M_LEVELNAME_MP_SIEGE`), looked up in the game's English text (`Formats/Localization.cs`: `localization/fs_us_loc`,
   an `FsUITextDatabase` whose binary chunk lists (id hash, offset) pairs and byte strings, the hash being
