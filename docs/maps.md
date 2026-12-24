@@ -52,14 +52,23 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   `frostbite_decal.shader` draws them all: how much of the surface is there and how much shows through it are apart.
   Texture arrays (a cliff's four kinds of rock detail) load as arrays, and a program picks the layer a pixel reads.
   A section whose shader can't be read keeps what name matching gives it.
-- **Live indirect light** - Enlighten's baked data isn't read. A game with `LiveIndirectLight` gets
+- **Baked light** - BF4's rooms take their indirect light from the probes Enlighten baked it into (`Formats/Fb2013/EnlightenReader.cs`).
+  A level's `StaticEnlightenEntityData` names the resource that holds the light and the scene that says where its probes
+  are: boxes split into cells, each cell naming a probe, and a probe being a vector and a mean for each colour, the sky's
+  light among it, and the same for how much of the sky is seen. Where boxes overlap the one with the higher priority
+  counts. The sets that cover the open map with cells tens of metres wide are left out: there the sky lights things, with
+  `FrostbiteSkyOcclusion`. A level can name another platform's light too; the one that counts is of a scene its
+  `DynamicEnlightenEntityData` loads. `FrostbiteBounceProbes` puts the light in its own grid, and traces what's under
+  cover but in no room of the game's, or everything in the few levels whose light is all live and so has none baked. The
+  lightmaps, reflections and live light that Enlighten has beside the probes aren't read.
+- **Live indirect light** - SWBF2's baked light isn't read. A game with `LiveIndirectLight` gets
   `FrostbiteIndirectLight` in its place (DDGI): light probes cast rays through the level's collision every frame,
   gathering the sky, the sun and the lamps on what they hit and the light the probes there already have, and fill the engine's
   `IndirectLightVolume`s, so everything the engine lights takes its ambient from them. A coarse grid covers the play
   area and a fine one goes with the camera. Rays don't know of glowing surfaces, so in a level with no sun, an
   interior lit by its panels, the ambient light falls on everything they hit instead. A level with neither sun nor lamps
   keeps its flat ambient light.
-  Other games light what's under cover with `FrostbiteBounceProbes`, traced once. No bake is needed for either.
+  Other games light what's under cover with `FrostbiteBounceProbes`. No bake is needed for either.
 - **Texture size** - textures made from data can't be evicted, and a level holds thousands of 2048 maps, so BF4's level
   textures load at most as many texels as a 512 square, terrain's as a 1024 one (the top mips are skipped; a long
   strip, a ticker's line of text say, keeps its height); weapons, characters, the UI and sky panoramas keep
@@ -173,6 +182,6 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   the event's quick match image. Both show in the main menu's map picker. Battlefront II has no picture of any map, so
   its maps are listed without one.
 
-Not read yet: the layer masks of Battlefront II's terrain, Enlighten's baked lighting, and vehicles beyond their models,
-which can't be driven. Materials in neither a mesh variation nor the shader database fall back to name
+Not read yet: the layer masks of Battlefront II's terrain, its baked lighting, Battlefield 4's lightmaps, and vehicles
+beyond their models, which can't be driven. Materials in neither a mesh variation nor the shader database fall back to name
 matching and can pick a window atlas or glass mask.

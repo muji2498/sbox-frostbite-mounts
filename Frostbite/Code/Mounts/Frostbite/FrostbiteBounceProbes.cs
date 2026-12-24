@@ -1,19 +1,33 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
+using Frostbite.Levels;
 
 namespace FrostbiteMounts;
 
 /// <summary>
-/// Lights what's under cover in a level with the light bounced in from round it. When play starts it finds the floors
-/// under roofs through the level's collision and, over a grid of probes standing on them, casts rays through it: a ray
-/// that gets out brings in the sky, and one that lands on something the sun reaches brings in the sunlight that thing
-/// sends back. The level's shaders take their indirect light from the probes where there are any.
+/// Lights what's under cover in a level with the light bounced in from round it, from a grid of probes the level's shaders
+/// take their indirect light from. Where the game's own light is baked for a room, its probes have that. For the rest, when
+/// play starts it finds the floors under roofs through the level's collision and casts rays from the probes standing on
+/// them: a ray that gets out brings in the sky, and one that lands on something the sun reaches brings in the sunlight
+/// that thing sends back.
 /// </summary>
 public sealed class FrostbiteBounceProbes : Component
 {
+	/// <summary>The level: "{mount}:{level}".</summary>
+	[Property] public string Key { get; set; }
+
+	/// <summary>What the game's light is multiplied by to be the scene's.</summary>
+	[Property] public float Luminance { get; set; } = 1;
+
+	// Baked light isn't serialised, so a copy of the level scene finds it by its key.
+	static readonly ConcurrentDictionary<string, Task<BakedProbes>> Baked = new();
+
+	internal static void Register( string key, LevelReader level ) => Baked[key] = GameTask.RunInThreadAsync( level.ReadBakedProbes );
+
 	/// <summary>
 	/// Where the level is played: the probes cover it.
 	/// </summary>
@@ -47,6 +61,13 @@ public sealed class FrostbiteBounceProbes : Component
 	// A probe that sees the inside of things in this many of its rays stands in a wall and is left out.
 	const float InsideShare = 0.2f;
 
+	// The game's light goes for what's under cover: all of it where a floor sees this little of the sky, none where it sees
+	// this much, the open, which the sky itself lights with more to it.
+	const float Covered = 0.35f, Open = 0.6f;
+
+	// A probe the game's light makes up this much of isn't traced.
+	const float Enough = 0.5f;
+
 	// How long, in milliseconds, a frame spends on probes.
 	const double FrameBudget = 6;
 
@@ -72,6 +93,34 @@ public sealed class FrostbiteBounceProbes : Component
 
 	async Task Build()
 	{
+		// A wide play area spaces its probes further apart, to keep the grid to MaxCells.
+		float gridCells = MathF.Ceiling( Area.Size.x / Spacing ) * MathF.Ceiling( Area.Size.y / Spacing ) * MathF.Ceiling( Area.Size.z / Storey );
+		float widen = gridCells > MaxCells ? MathF.Cbrt( gridCells / MaxCells ) : 1;
+		float spacing = Spacing * widen, storey = Storey * widen;
+		int nx = Math.Max( 1, (int)MathF.Ceiling( Area.Size.x / spacing ) );
+		int ny = Math.Max( 1, (int)MathF.Ceiling( Area.Size.y / spacing ) );
+		int nz = Math.Max( 1, (int)MathF.Ceiling( Area.Size.z / storey ) );
+		var origin = Area.Mins;
+		Vector3 CellCentre( int x, int y, int z ) => origin + new Vector3( (x + 0.5f) * spacing, (y + 0.5f) * spacing, (z + 0.5f) * storey );
+
+		var data = new float[4][];
+		for ( int t = 0; t < 4; t++ ) data[t] = new float[nx * ny * nz * 4];
+		_textures = new Texture[4];
+
+		var size = new Vector3( nx * spacing, ny * spacing, nz * storey );
+		Scene.RenderAttributes.Set( "FrostbiteBounceMins", new Vector4( origin, 0 ) );
+		Scene.RenderAttributes.Set( "FrostbiteBounceInvSize", new Vector4( 1 / size.x, 1 / size.y, 1 / size.z, 0 ) );
+
+		// The game's own light needs nothing of the scene, so it's there first.
+		if ( await ReadBaked() is { } baked )
+		{
+			float luminance = Luminance;
+			int covered = await GameTask.RunInThreadAsync( () => PutBaked( baked, data, origin, new Vector3( spacing, spacing, storey ), nx, ny, nz, luminance ) );
+			if ( !IsValid ) return;
+			if ( covered > 0 ) Upload( data, nx, ny, nz );
+			Log.Info( $"Frostbite: {covered} bounce probes from the game's {baked.Grids.Count} rooms of baked light" );
+		}
+
 		// Probes trace the level, so they wait for its colliders.
 		do await Task.Frame();
 		while ( IsValid && !FrostbiteColliders.Ready( Scene ) );
@@ -83,16 +132,6 @@ public sealed class FrostbiteBounceProbes : Component
 		var sky = sun is null ? new Vector3( 0.2f ) : new Vector3( sun.SkyColor.r, sun.SkyColor.g, sun.SkyColor.b );
 		var skyRows = Panorama is { IsValid: true } ? FrostbiteSkyLight.ReadRows( Panorama, PanoramaRows, PanoramaBrightness ) : null;
 		if ( skyRows is not null ) sky = FrostbiteSkyLight.Irradiance( skyRows );
-
-		// A wide play area spaces its probes further apart, to keep the grid to MaxCells.
-		float gridCells = MathF.Ceiling( Area.Size.x / Spacing ) * MathF.Ceiling( Area.Size.y / Spacing ) * MathF.Ceiling( Area.Size.z / Storey );
-		float widen = gridCells > MaxCells ? MathF.Cbrt( gridCells / MaxCells ) : 1;
-		float spacing = Spacing * widen, storey = Storey * widen;
-		int nx = Math.Max( 1, (int)MathF.Ceiling( Area.Size.x / spacing ) );
-		int ny = Math.Max( 1, (int)MathF.Ceiling( Area.Size.y / spacing ) );
-		int nz = Math.Max( 1, (int)MathF.Ceiling( Area.Size.z / storey ) );
-		var origin = Area.Mins;
-		Vector3 CellCentre( int x, int y, int z ) => origin + new Vector3( (x + 0.5f) * spacing, (y + 0.5f) * spacing, (z + 0.5f) * storey );
 
 		var started = Stopwatch.StartNew();
 		var frame = Stopwatch.StartNew();
@@ -120,6 +159,7 @@ public sealed class FrostbiteBounceProbes : Component
 						int cz = (int)((z - origin.z) / storey);
 						if ( cz < 0 || cz >= nz ) continue;
 						int cell = (cz * ny + y) * nx + x;
+						if ( data[0][cell * 4 + 3] >= Enough ) continue;
 						if ( cells.Count == 0 || cells[^1] != cell ) cells.Add( cell );
 					}
 				}
@@ -128,14 +168,6 @@ public sealed class FrostbiteBounceProbes : Component
 			}
 
 		var directions = Sphere( Rays );
-		var data = new float[4][];
-		for ( int t = 0; t < 4; t++ ) data[t] = new float[nx * ny * nz * 4];
-		_textures = new Texture[4];
-
-		var size = new Vector3( nx * spacing, ny * spacing, nz * storey );
-		Scene.RenderAttributes.Set( "FrostbiteBounceMins", new Vector4( origin, 0 ) );
-		Scene.RenderAttributes.Set( "FrostbiteBounceInvSize", new Vector4( 1 / size.x, 1 / size.y, 1 / size.z, 0 ) );
-
 		int lit = 0, framesSinceUpload = 0;
 		var radiance = new Vector3[Rays];
 		foreach ( int cell in cells )
@@ -177,6 +209,63 @@ public sealed class FrostbiteBounceProbes : Component
 		Upload( data, nx, ny, nz );
 		Log.Info( $"Frostbite: {lit} bounce probes of {cells.Count} under cover ({nx} x {ny} x {nz} grid) in {started.Elapsed.TotalSeconds:0.0} s" );
 	}
+
+	async Task<BakedProbes> ReadBaked()
+	{
+		if ( Key is null || !Baked.TryGetValue( Key, out var reading ) ) return null;
+		try { return await reading; }
+		catch ( Exception e )
+		{
+			Log.Warning( $"Frostbite: the baked light of {Key} can't be read: {e.Message}" );
+			return null;
+		}
+	}
+
+	// Puts the light baked for the level in the probes it reaches: the mean of it over a probe's cell, and in the probe's
+	// share of 1 how much of the cell it's for. Returns how many it's in.
+	static int PutBaked( BakedProbes baked, float[][] data, Vector3 origin, Vector3 cellSize, int nx, int ny, int nz, float luminance )
+	{
+		var reached = new HashSet<int>();
+		foreach ( var grid in baked.Grids )
+		{
+			var box = BBox.FromPoints( grid.Corners.Select( c => FrostbiteModelLoader.ConvertPosition( c ) ) );
+			var from = (box.Mins - origin) / cellSize;
+			var to = (box.Maxs - origin) / cellSize;
+			for ( int z = Math.Max( 0, (int)MathF.Floor( from.z ) ); z <= Math.Min( nz - 1, (int)MathF.Floor( to.z ) ); z++ )
+				for ( int y = Math.Max( 0, (int)MathF.Floor( from.y ) ); y <= Math.Min( ny - 1, (int)MathF.Floor( to.y ) ); y++ )
+					for ( int x = Math.Max( 0, (int)MathF.Floor( from.x ) ); x <= Math.Min( nx - 1, (int)MathF.Floor( to.x ) ); x++ )
+						reached.Add( (z * ny + y) * nx + x );
+		}
+
+		// The middles of a cell's eight quarters: rooms are often smaller than a cell.
+		const int Points = 8;
+		int lit = 0;
+		foreach ( int cell in reached )
+		{
+			var corner = origin + new Vector3( cell % nx, cell / nx % ny, cell / (nx * ny) ) * cellSize;
+			BakedProbe light = default;
+			float share = 0;
+			for ( int p = 0; p < Points; p++ )
+			{
+				var at = corner + new Vector3( 0.25f + (p & 1) * 0.5f, 0.25f + (p >> 1 & 1) * 0.5f, 0.25f + (p >> 2) * 0.5f ) * cellSize;
+				if ( baked.Sample( FrostbiteModelLoader.ToGamePosition( at ) ) is not { } probe ) continue;
+				float under = Math.Clamp( (Open - probe.Sky) / (Open - Covered), 0, 1 );
+				light += probe * (under * luminance / Points);
+				share += under / Points;
+			}
+			if ( share <= 0 ) continue;
+
+			int i = cell * 4;
+			Put( data[0], i, light.Mean, share );
+			Put( data[1], i, Direction( light.Red ), 0 );
+			Put( data[2], i, Direction( light.Green ), 0 );
+			Put( data[3], i, Direction( light.Blue ), 0 );
+			lit++;
+		}
+		return lit;
+	}
+
+	static Vector3 Direction( Vector4 light ) => FrostbiteModelLoader.ConvertDirection( new Vector3( light.x, light.y, light.z ) );
 
 	void Upload( float[][] data, int nx, int ny, int nz )
 	{
