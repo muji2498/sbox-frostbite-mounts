@@ -59,10 +59,11 @@ public partial class FrostbiteCombatWeapon : BaseCombatWeapon
 	[Property] public int Material { get; set; } = -1;
 
 	/// <summary>
-	/// The material of what dealt a hit: the weapon it names, else the attacker's weapon in hand. -1 if unknown.
+	/// The material of what dealt a hit: a blast's own, the weapon's it names, else the attacker's weapon in hand's. -1 if unknown.
 	/// </summary>
 	public static int MaterialOf( in DamageInfo damage )
 	{
+		if ( damage.Weapon?.Components.Get<FrostbiteBlast>() is { Material: >= 0 } blast ) return blast.Material;
 		var weapon = damage.Weapon?.Components.Get<FrostbiteCombatWeapon>()
 			?? damage.Attacker?.Components.Get<FrostbiteCombatWeapon>( FindMode.EnabledInSelfAndDescendants );
 		return weapon?.Material ?? -1;

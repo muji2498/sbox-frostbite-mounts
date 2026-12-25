@@ -4,8 +4,8 @@ using System.Linq;
 
 namespace Frostbite.Dxbc;
 
-/// <summary>What a value kept with each vertex is.</summary>
-public enum VertexUse { Position, Skin, Sign, Normal, Tangent, Binormal, Color, Uv0, Uv1, Other }
+/// <summary>What a value kept with each vertex is. A position that's its place in the world as it stands is <see cref="World"/>.</summary>
+public enum VertexUse { Position, World, Skin, Sign, Normal, Tangent, Binormal, Color, Uv0, Uv1, Other }
 
 /// <summary>
 /// What a pixel shader's inputs are, read from how the vertex shader that fills them makes each from its vertices.
@@ -57,8 +57,34 @@ public sealed class SurfaceInputs
 		return result;
 	}
 
+	/// <summary>
+	/// Reads a vertex shader only for the inputs that say how far its mesh has faded out of sight, by a constant of the engine's:
+	/// they're zero, as where it hasn't at all. Null when it can't be followed.
+	/// </summary>
+	public static SurfaceInputs ReadFaded( byte[] code, string fade )
+	{
+		if ( code is null || Sm4Shader.Read( code, 0 ) is not { } shader ) return null;
+		var vertex = Sm4Expressions.ReadVertex( shader );
+		if ( vertex.Failure is not null ) return null;
+		var result = new SurfaceInputs( vertex );
+		foreach ( int register in shader.Outputs.Where( o => o.SystemValue == 0 ).Select( o => o.Register ).Distinct() )
+			for ( int c = 0; c < 4; c++ )
+				if ( vertex.ReadsConstant( vertex.Outputs[register][c], fade ) ) result._still[(register, c)] = 0;
+		return result;
+	}
+
+	// Which of the world's axes a value is the place along; null for one that's made of more than that. The measure is the
+	// engine's own where it scales it, and a shader that wants the world's back has a constant for that, 1 where it isn't given.
+	int? WorldAxis( int node, Func<int, int, (VertexUse Use, int Component)> use )
+	{
+		var axes = _vertex.Reach( new[] { node } ).Select( x => _vertex.Nodes[x] ).Where( n => n is { Op: ScalarOp.Input, Register: >= 0 } ).Select( n => use( n.Register, n.Channel ).Component ).Distinct().ToList();
+		return axes.Count == 1 && axes[0] < 3 && _vertex.Nodes[node].Op is ScalarOp.Add or ScalarOp.Mad ? axes[0] : null;
+	}
+
 	void Find( Sm4Shader shader, Func<int, int, (VertexUse Use, int Component)> use )
 	{
+		// Vertices kept as they stand in the world are passed on as they are.
+		bool placed = shader.Inputs.Any( i => use( i.Register, 0 ).Use == VertexUse.World );
 		HashSet<VertexUse> From( int node ) => _vertex.Reach( new[] { node } ).Select( x => _vertex.Nodes[x] ).Where( n => n is { Op: ScalarOp.Input, Register: >= 0 } )
 			.Select( n => use( n.Register, n.Channel ).Use ).Where( u => u is not (VertexUse.Skin or VertexUse.Sign) ).ToHashSet();
 		if ( shader.Outputs.FirstOrDefault( o => o.Name == "SV_Position" ) is { } clip ) Suits = _vertex.Outputs[clip.Register].All( x => From( x ).All( u => u == VertexUse.Position ) );
@@ -73,9 +99,16 @@ public sealed class SurfaceInputs
 					var (what, component) = use( given.Register, given.Channel );
 					if ( what is VertexUse.Color ) _known[(register, c)] = ScalarProgram.Color + component;
 					else if ( what is VertexUse.Uv0 or VertexUse.Uv1 && component < 2 ) _known[(register, c)] = (what == VertexUse.Uv0 ? ScalarProgram.Uv0 : ScalarProgram.Uv1) + component;
-					continue;
+					else if ( what is VertexUse.World && component < 3 ) _known[(register, c)] = ScalarProgram.World + component;
+					if ( !placed || what is not (VertexUse.Normal or VertexUse.Tangent) ) continue;
 				}
 				var from = From( node );
+				if ( placed && from.SetEquals( new[] { VertexUse.World } ) )
+				{
+					if ( WorldAxis( node, use ) is { } along ) _known[(register, c)] = ScalarProgram.World + along;
+					else if ( c == 3 ) _still[(register, c)] = 1;
+					continue;
+				}
 				// The way to the eye, in the surface's own frame.
 				if ( from.Contains( VertexUse.Position ) && from.Contains( VertexUse.Normal ) ) _still[(register, c)] = from.Contains( VertexUse.Tangent ) ? 0 : 1;
 				if ( from.Contains( VertexUse.Position ) && from.Contains( VertexUse.Tangent ) ) _still[(register, c)] = 0;

@@ -8,7 +8,7 @@ namespace FrostbiteMounts;
 /// <summary>
 /// Converts a Frostbite MeshSet into a model.
 /// </summary>
-sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameMount>
+sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameMount>
 {
 	public string AssetName { get; } = name;
 	Func<int, bool> _keep;
@@ -22,6 +22,8 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 	bool _whole = true;
 	// Collides with its surface: what stays put and has glass in it, whose hull would cover the pane.
 	bool _open;
+	// Drawn without the panes that stand by themselves where its whole mesh is placed.
+	bool _unglazed;
 	FrostbiteGameMount Mount => _mount ?? Host;
 	GameConventions Conventions => Mount.Database?.Conventions ?? GameConventions.Default;
 	string ModelPath => _path ?? Path;
@@ -39,16 +41,62 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 
 	// A model of some of a composite mesh's parts, or of all but them with except. Built when a level first asks, then kept.
 	// Open, it collides with its surface, for one that never becomes a loose body.
-	internal static Model Parts( FrostbiteGameMount mount, string mesh, IReadOnlyCollection<int> parts, bool except = false, bool open = false, uint variation = 0 )
+	internal static Model Parts( FrostbiteGameMount mount, string mesh, IReadOnlyCollection<int> parts, bool except = false, bool open = false, uint variation = 0 ) =>
+		Parts( mount, mesh, parts, except, open, variation, false, null );
+
+	// One of the parts of a mesh that a level places, to take its place along with the others: its panes stand there by themselves already.
+	internal static Model PlacedPart( FrostbiteGameMount mount, string mesh, int part, uint variation ) => Parts( mount, mesh, new[] { part }, false, true, variation, true, null );
+
+	// Such parts, read together so that they're there at once when they're asked for.
+	internal static void ReadPlacedParts( FrostbiteGameMount mount, string mesh, IEnumerable<int> parts, uint variation )
+	{
+		var shared = new SharedMesh();
+		foreach ( int part in parts ) Parts( mount, mesh, new[] { part }, false, true, variation, true, shared );
+	}
+
+	// Each of a composite mesh's first parts by itself, read together likewise.
+	internal static void ReadParts( FrostbiteGameMount mount, string mesh, int count )
+	{
+		var shared = new SharedMesh();
+		for ( int part = 0; part < count; part++ ) Parts( mount, mesh, new[] { part }, false, false, 0, false, shared );
+	}
+
+	// What's been read of a mesh whose parts are read together.
+	sealed class SharedMesh
+	{
+		public MeshSet Set;
+		public readonly Dictionary<MeshSetLod, byte[]> Buffers = new();
+		public readonly Dictionary<MeshSetSection, DecodedSection> Decoded = new();
+	}
+
+	SharedMesh _shared;
+
+	MeshSet ReadMesh( Frostbite.AssetDatabase db, Frostbite.ResAssetInfo res ) => _shared is null ? db.ReadMeshSet( res ) : _shared.Set ??= db.ReadMeshSet( res );
+
+	byte[] BufferOf( Frostbite.AssetDatabase db, MeshSetLod lod )
+	{
+		if ( _shared is null ) return db.GetLodBuffer( lod );
+		if ( !_shared.Buffers.TryGetValue( lod, out var buffer ) ) _shared.Buffers[lod] = buffer = db.GetLodBuffer( lod );
+		return buffer;
+	}
+
+	DecodedSection Decode( Frostbite.AssetDatabase db, byte[] buffer, MeshSetLod lod, MeshSetSection section )
+	{
+		if ( _shared is null ) return db.DecodeSection( buffer, lod, section );
+		if ( !_shared.Decoded.TryGetValue( section, out var decoded ) ) _shared.Decoded[section] = decoded = db.DecodeSection( buffer, lod, section );
+		return decoded;
+	}
+
+	static Model Parts( FrostbiteGameMount mount, string mesh, IReadOnlyCollection<int> parts, bool except, bool open, uint variation, bool unglazed, SharedMesh shared )
 	{
 		// Nothing is kept for a game that isn't read yet.
 		if ( mount.Database is null ) return null;
 		var set = parts.ToHashSet();
-		var name = (variation != 0 ? $"{variation:x8}" : "") + (open ? "open" : "") + (except ? "except" : "") + string.Join( "_", set.Order() );
+		var name = (variation != 0 ? $"{variation:x8}" : "") + (open ? "open" : "") + (unglazed ? "unglazed" : "") + (except ? "except" : "") + string.Join( "_", set.Order() );
 		var built = PartModels.GetOrAdd( (mount.Ident, mesh, name), key =>
 		{
 			if ( mount.Database is not { } db || !db.Res.TryGetValue( mesh, out var res ) ) return null;
-			var loader = new FrostbiteModelLoader( mesh ) { _mount = mount, _path = $"{mesh}_parts{key.Parts}.vmdl", _keep = p => set.Contains( p ) != except, _whole = except, _open = open, _variation = variation };
+			var loader = new FrostbiteModelLoader( mesh ) { _mount = mount, _path = $"{mesh}_parts{key.Parts}.vmdl", _keep = p => set.Contains( p ) != except, _whole = except, _open = open, _unglazed = unglazed, _variation = variation, _shared = shared };
 			// Nothing to draw builds Model.Error, which doesn't say it's one.
 			try { return loader.Build( db, res ) is { IsError: false } model && model != Model.Error ? model : null; }
 			catch ( Exception e ) { Log.Warning( $"{mount.Title}: failed to build {mesh}'s parts {key.Parts}: {e.Message}" ); return null; }
@@ -90,6 +138,8 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 		[VertexLayout.TexCoord] public Vector2 TexCoord;
 		// The second UV set, or the first again.
 		[VertexLayout.TexCoord( 1 )] public Vector2 TexCoord2;
+		// Each surface to itself, for a mesh's part of a lightmap.
+		[VertexLayout.TexCoord( 2 )] public Vector2 LightmapUv;
 		[VertexLayout.Color] public Color32 Color;
 		[VertexLayout.BlendIndices] public Color32 BlendIndices;
 		[VertexLayout.BlendWeight] public Color32 BlendWeights;
@@ -128,11 +178,11 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 	Model Build( Frostbite.AssetDatabase db, Frostbite.ResAssetInfo res )
 	{
 		long t = System.Diagnostics.Stopwatch.GetTimestamp();
-		var meshSet = db.ReadMeshSet( res );
+		var meshSet = ReadMesh( db, res );
 		if ( meshSet.Lods.Count == 0 ) return Model.Error;
 
 		var lod = meshSet.Lods[0];
-		var buffer = db.GetLodBuffer( lod );
+		var buffer = BufferOf( db, lod );
 		if ( buffer is null ) return Model.Error;
 		_parts = _keep ?? (Frostbite.Levels.DamageParts.Of( db, AssetName ) is { Count: > 0 } damaged ? p => !damaged.Contains( p ) : null);
 
@@ -146,6 +196,7 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 		var graphs = !GameConventions.Under( AssetName, Conventions.NoShaderGraphRoots ) ? GlassShaders.GraphsOf( db, AssetName, _variation ) : Array.Empty<string>();
 		// A part's glass breaks with its part instead.
 		bool breaks = Conventions.BreakableGlass && IsLevelMesh( AssetName ) && _keep is null;
+		var standing = _unglazed ? FrostbiteGlass.Panes.GetValueOrDefault( (Mount.Ident, VariationName( AssetName, _variation )) ) : null;
 		var panes = new List<GlassPane>();
 		// A mesh with no shader on any of its sections only casts shadows: a light blocker, a shadow proxy.
 		bool shadowOnly = OnlyCastsShadows( db, AssetName, lod, _variation );
@@ -165,7 +216,7 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 			if ( shadowOnly )
 				continue;
 
-			var decoded = db.DecodeSection( buffer, lod, section );
+			var decoded = Decode( db, buffer, lod, section );
 			if ( _parts is not null && (decoded = MeshDecoder.KeepParts( decoded, _parts )) is null )
 			{
 				if ( _whole ) materials.Foresee( section, s, GlassShaders.Of( Conventions.ShaderWords, graphs, section.MaterialId ) == GlassShaders.Kind.Pane );
@@ -211,7 +262,7 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 		var meshPoints = new List<Vector3>();
 		var meshIndices = new List<int>();
 		var allBounds = new BBox( Vector3.Zero, Vector3.Zero );
-		bool hasBounds = false;
+		bool hasBounds = false, drawn = false;
 
 		foreach ( var (s, section, decoded) in sections )
 		{
@@ -239,6 +290,7 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 					Tangent = new Vector4( tangent.Normal, tan.w ),
 					TexCoord = decoded.TexCoords0 is null ? Vector2.Zero : new Vector2( decoded.TexCoords0[i].x, decoded.TexCoords0[i].y ),
 					TexCoord2 = (decoded.TexCoords1 ?? decoded.TexCoords0) is { } uv2 ? new Vector2( uv2[i].x, uv2[i].y ) : Vector2.Zero,
+					LightmapUv = decoded.LightmapUvs is { } own ? own[i] : Vector2.Zero,
 					Color = VertexColor( decoded.Colors, i ),
 					BlendWeights = new Color32( 255, 0, 0, 0 ),
 				};
@@ -284,6 +336,12 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 				indices = TakePanes( material, vertices, indices, panes );
 				if ( indices.Length == 0 ) continue;
 			}
+			else if ( standing is not null && glass == GlassShaders.Kind.Pane )
+			{
+				indices = LeavePanes( vertices, indices, standing, panes );
+				if ( indices.Length == 0 ) continue;
+			}
+			drawn = true;
 
 			var mesh = new Mesh( material ) { Bounds = bounds };
 			mesh.CreateVertexBuffer( count, vertices.AsSpan() );
@@ -310,11 +368,18 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 				collisionPoints.Add( vertices[i].Position );
 		}
 
-		if ( !hasBounds )
+		if ( !hasBounds || _unglazed && !drawn )
 			return Model.Error;
+		// All panes: a model needs a mesh, or the engine draws its error in its place.
+		if ( !drawn && panes.Count > 0 )
+		{
+			var empty = Empty( panes[0].Material, allBounds );
+			if ( withLods ) builder.AddMesh( empty, 0 );
+			else builder.AddMesh( empty );
+		}
 
 		t = System.Diagnostics.Stopwatch.GetTimestamp();
-		// Characters get a ragdoll; everything else a single hull.
+		// Characters get a ragdoll; everything else the shapes the game has for it, or without them its surface or a single hull.
 		// Worn, it moves and collides as its wearer does.
 		if ( _rig is not null ) return materialScope.Anchor( builder.Create() );
 		bool ragdoll = skeleton is not null && pieceClip is null &&
@@ -327,7 +392,9 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 		// A skinned piece bigger than any prop (a tower's ring of breakable windows, say) is level, not a body: its hull would fill the floor it wraps.
 		bool prop = across <= FrostbiteProps.LargestProp && Frostbite.Levels.DamageParts.HasHealth( db, AssetName );
 		bool level = skeleton is null || across > FrostbiteProps.LargestProp;
-		if ( !ragdoll && level && (_open || across > ConcaveCollisionSize && !prop) && meshIndices.Count >= 3 )
+		bool surface = level && (_open || across > ConcaveCollisionSize && !prop);
+		if ( !ragdoll && level && AddGameCollision( db, builder, allBounds, surface, wiggle is not null, panes ) ) { }
+		else if ( !ragdoll && surface && meshIndices.Count >= 3 )
 			builder.AddCollisionMesh( meshPoints, meshIndices );
 		else if ( !ragdoll && collisionPoints.Count >= 4 )
 			builder.AddCollisionHull( collisionPoints );
@@ -362,7 +429,7 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 		for ( int level = 1; level < count; level++ )
 		{
 			var lod = meshSet.Lods[level];
-			var buffer = db.GetLodBuffer( lod );
+			var buffer = BufferOf( db, lod );
 			if ( buffer is null ) return level;
 			for ( int s = 0; s < lod.Sections.Count; s++ )
 			{
@@ -372,37 +439,15 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 				if ( paneMaterials.Contains( section.MaterialId ) || GlassShaders.Of( Conventions.ShaderWords, graphs, section.MaterialId ) == GlassShaders.Kind.Cracks )
 					continue;
 
-				var decoded = db.DecodeSection( buffer, lod, section );
+				var decoded = Decode( db, buffer, lod, section );
 				if ( _parts is not null && (decoded = MeshDecoder.KeepParts( decoded, _parts )) is null ) continue;
 				SheetOnSecondUv( decoded, graphs, section.MaterialId );
-				int n = decoded.Positions.Length;
-				var vertices = new ModelVertex[n];
-				var mins = new Vector3( float.MaxValue );
-				var maxs = new Vector3( float.MinValue );
-				for ( int i = 0; i < n; i++ )
-				{
-					var p = ConvertPosition( decoded.Positions[i] );
-					mins = Vector3.Min( mins, p );
-					maxs = Vector3.Max( maxs, p );
-					var normal = decoded.Normals is null ? Vector3.Up : ConvertDirection( decoded.Normals[i] );
-					var tan = decoded.Tangents is null ? new Vector4( 1, 0, 0, 1 ) : decoded.Tangents[i];
-					var tangent = ConvertDirection( new Vector3( tan.x, tan.y, tan.z ) );
-					vertices[i] = new ModelVertex
-					{
-						Position = p,
-						Normal = normal.Normal,
-						Tangent = new Vector4( tangent.Normal, tan.w ),
-						TexCoord = decoded.TexCoords0 is null ? Vector2.Zero : new Vector2( decoded.TexCoords0[i].x, decoded.TexCoords0[i].y ),
-						TexCoord2 = (decoded.TexCoords1 ?? decoded.TexCoords0) is { } uv2 ? new Vector2( uv2[i].x, uv2[i].y ) : Vector2.Zero,
-						Color = VertexColor( decoded.Colors, i ),
-						BlendWeights = new Color32( 255, 0, 0, 0 ),
-					};
-				}
+				var vertices = StaticVertices( decoded, out var bounds );
 
 				if ( !materialOf.TryGetValue( section.MaterialId, out var material ) )
 					materialOf[section.MaterialId] = material = CutOut( materials.Create( $"{ModelPath}/{section.MaterialName}_lod{level}_{s}", section, s, false, false ), graphs, section.MaterialId );
-				var mesh = new Mesh( material ) { Bounds = new BBox( mins, maxs ) };
-				mesh.CreateVertexBuffer( n, vertices.AsSpan() );
+				var mesh = new Mesh( material ) { Bounds = bounds };
+				mesh.CreateVertexBuffer( vertices.Length, vertices.AsSpan() );
 				mesh.CreateIndexBuffer( decoded.Indices.Length, decoded.Indices.AsSpan() );
 				builder.AddMesh( mesh, level );
 			}
@@ -410,6 +455,36 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 			builder.WithLodDistance( level, distances[level - 1] * Scale );
 		}
 		return count;
+	}
+
+	// A section's vertices, held by no bone.
+	static ModelVertex[] StaticVertices( DecodedSection decoded, out BBox bounds )
+	{
+		var vertices = new ModelVertex[decoded.Positions.Length];
+		var mins = new Vector3( float.MaxValue );
+		var maxs = new Vector3( float.MinValue );
+		for ( int i = 0; i < vertices.Length; i++ )
+		{
+			var p = ConvertPosition( decoded.Positions[i] );
+			mins = Vector3.Min( mins, p );
+			maxs = Vector3.Max( maxs, p );
+			var normal = decoded.Normals is null ? Vector3.Up : ConvertDirection( decoded.Normals[i] );
+			var tan = decoded.Tangents is null ? new Vector4( 1, 0, 0, 1 ) : decoded.Tangents[i];
+			var tangent = ConvertDirection( new Vector3( tan.x, tan.y, tan.z ) );
+			vertices[i] = new ModelVertex
+			{
+				Position = p,
+				Normal = normal.Normal,
+				Tangent = new Vector4( tangent.Normal, tan.w ),
+				TexCoord = decoded.TexCoords0 is null ? Vector2.Zero : new Vector2( decoded.TexCoords0[i].x, decoded.TexCoords0[i].y ),
+				TexCoord2 = (decoded.TexCoords1 ?? decoded.TexCoords0) is { } uv2 ? new Vector2( uv2[i].x, uv2[i].y ) : Vector2.Zero,
+				LightmapUv = decoded.LightmapUvs is { } own ? own[i] : Vector2.Zero,
+				Color = VertexColor( decoded.Colors, i ),
+				BlendWeights = new Color32( 255, 0, 0, 0 ),
+			};
+		}
+		bounds = new BBox( mins, maxs );
+		return vertices;
 	}
 
 	// A mesh placed in levels whose glass breaks: not held, worn or driven, already broken glass, or debris.
@@ -420,6 +495,16 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 
 	static string FileNameOf( string assetName ) => assetName[(assetName.LastIndexOf( '/' ) + 1)..];
 
+	// A mesh that shows nothing, for a model that's only as big as it says.
+	static Mesh Empty( Material material, BBox bounds )
+	{
+		var mesh = new Mesh( material ) { Bounds = bounds };
+		var middle = new ModelVertex { Position = bounds.Center, Normal = Vector3.Up, Tangent = new Vector4( 1, 0, 0, 1 ) };
+		mesh.CreateVertexBuffer( 3, new[] { middle, middle, middle }.AsSpan() );
+		mesh.CreateIndexBuffer( 3, new[] { 0, 1, 2 }.AsSpan() );
+		return mesh;
+	}
+
 	// Takes a glass section's panes out; a section of more than the mesh has room for is left whole.
 	int[] TakePanes( Material material, ModelVertex[] vertices, int[] indices, List<GlassPane> panes )
 	{
@@ -428,7 +513,7 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 		var kept = new List<int>();
 		foreach ( var piece in pieces )
 		{
-			var size = BBox.FromPoints( piece.SelectMany( t => new[] { vertices[indices[t * 3]].Position, vertices[indices[t * 3 + 1]].Position, vertices[indices[t * 3 + 2]].Position } ) ).Size;
+			var size = BoundsOf( vertices, indices, piece ).Size;
 			// The two biggest sides of its box; the third is its thickness.
 			var sides = new[] { size.x, size.y, size.z };
 			Array.Sort( sides );
@@ -442,6 +527,31 @@ sealed class FrostbiteModelLoader( string name ) : ResourceLoader<FrostbiteGameM
 			if ( FrostbiteGlass.Build( $"{ModelPath}/glass{panes.Count}", material, vertices, indices, piece ) is { } pane ) panes.Add( pane );
 			else kept.AddRange( piece );
 		}
+		return Only( indices, kept );
+	}
+
+	// Leaves the panes that stand by themselves out of a glass section, and lists them.
+	static int[] LeavePanes( ModelVertex[] vertices, int[] indices, GlassPane[] standing, List<GlassPane> panes )
+	{
+		var kept = new List<int>();
+		foreach ( var piece in FrostbiteGlass.Pieces( vertices, indices ) )
+		{
+			var bounds = BoundsOf( vertices, indices, piece );
+			if ( standing.FirstOrDefault( p => p.Model.Bounds.Mins.Distance( bounds.Mins ) < SamePane && p.Model.Bounds.Maxs.Distance( bounds.Maxs ) < SamePane ) is { } pane ) panes.Add( pane );
+			else kept.AddRange( piece );
+		}
+		return Only( indices, kept );
+	}
+
+	// How far apart, in inches, the corners of a pane read twice can be.
+	const float SamePane = 0.1f;
+
+	static BBox BoundsOf( ModelVertex[] vertices, int[] indices, List<int> triangles ) =>
+		BBox.FromPoints( triangles.SelectMany( t => new[] { vertices[indices[t * 3]].Position, vertices[indices[t * 3 + 1]].Position, vertices[indices[t * 3 + 2]].Position } ) );
+
+	// Some of a section's triangles, in their order.
+	static int[] Only( int[] indices, List<int> kept )
+	{
 		kept.Sort();
 		var rest = new int[kept.Count * 3];
 		for ( int i = 0; i < kept.Count; i++ )

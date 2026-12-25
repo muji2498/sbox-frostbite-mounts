@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Frostbite.Ebx;
 using Frostbite.IO;
 using Frostbite.Levels;
 
@@ -9,12 +10,17 @@ namespace Frostbite.Fb2013;
 
 /// <summary>
 /// Enlighten's light as this generation keeps it, in two resources: a scene's database has the sets its probes come in,
-/// and the static database the light baked into them, one set's probes after another's. Based on Rime's Enlighten readers.
+/// and the static database the light baked into them, one set's probes after another's. The scene's also has where in the
+/// lightmap each placed mesh is. Based on Rime's Enlighten readers.
 /// </summary>
 public sealed class EnlightenReader : IBakedLightReader
 {
 	// In the scene's database. Its pointers are offsets into it.
-	const int SetCountAt = 0x2C, SetsAt = 0x30, SetSize = 0xF0;
+	const int MeshCountAt = 0x08, MeshesAt = 0x10, MeshSize = 48, SetCountAt = 0x2C, SetsAt = 0x30, SetSize = 0xF0;
+
+	// In a mesh's place in the lightmap: two rows of two, which only ever scale, how far over it is, and the key of the mesh and
+	// where it stands.
+	const int WidthAt = 0, HeightAt = 0x0C, OffsetAt = 0x10, KeyAt = 0x20;
 
 	// In a set. Its transforms are four rows, of four floats each.
 	const int WorldAt = 0x10, LocalAt = 0x50, MinsAt = 0x90, MaxsAt = 0xA0, BlendAt = 0xB0, CountsAt = 0xB4, PriorityAt = 0xC0, ProbeCountAt = 0xC4,
@@ -47,6 +53,43 @@ public sealed class EnlightenReader : IBakedLightReader
 		}
 		return grids.OrderByDescending( g => g.Priority ).Select( g => g.Grid ).ToList();
 	}
+
+	public LevelLightmap ReadLightmap( AssetDatabase db, LevelBakedLight baked )
+	{
+		if ( db.GetPartition( baked.Light )?.Root is not { } light || Resource( db, baked.Scene ) is not { } sceneInfo ) return null;
+		string Name( EbxObject o, string field ) => o?[field] is EbxPointer { External: { } x } && db.ResolveFileGuid( x.FileGuid, "" ) is { } name && db.Res.ContainsKey( name ) ? name : null;
+		if ( Name( light, "StaticIrradianceLumaTexture" ) is not { } brightness || Name( light, "StaticIrradianceChromaTexture" ) is not { } shares
+			|| Name( light, "StaticDirectionTexture" ) is not { } direction ) return null;
+
+		var scene = new ByteView( db.GetResData( sceneInfo ) );
+		var places = new Dictionary<uint, LightmapPlace>();
+		foreach ( var (key, place) in scene.Array( scene.I64( MeshesAt ), scene.I32( MeshCountAt ), MeshSize, ( view, at ) => (view.U32( at + KeyAt ),
+			new LightmapPlace( new( view.F32( at + WidthAt ), view.F32( at + HeightAt ) ), new( view.F32( at + OffsetAt ), view.F32( at + OffsetAt + 4 ) ) )) ) )
+			places[key] = place;
+
+		var guids = new Dictionary<string, Guid?>( StringComparer.OrdinalIgnoreCase );
+		return new LevelLightmap( ( mesh, transform ) =>
+		{
+			if ( !guids.TryGetValue( mesh, out var guid ) )
+				guids[mesh] = guid = db.GetPartition( mesh )?.Objects.FirstOrDefault( o => o.Type.EndsWith( "MeshAsset", StringComparison.Ordinal ) )?.InstanceGuid;
+			if ( guid is not { } known ) return null;
+			foreach ( uint key in EnlightenKey.Of( known, transform ) )
+				if ( places.TryGetValue( key, out var place ) ) return place;
+			return null;
+		} )
+		{
+			Brightness = brightness,
+			Shares = shares,
+			Direction = direction,
+			Sky = Name( db.GetPartition( baked.Scene )?.Root, "SkyVisibilityTexture" ),
+			Count = places.Count,
+		};
+	}
+
+	public IReadOnlyList<string> ReadReflections( AssetDatabase db, LevelBakedLight baked ) =>
+		db.GetPartition( baked.Light )?.Root is { } light
+			? light.GetArray( "StaticCubeMapTextures" ).Select( t => t is EbxPointer { External: { } x } ? db.ResolveFileGuid( x.FileGuid, "" ) : null ).ToList()
+			: Array.Empty<string>();
 
 	static ResAssetInfo Resource( AssetDatabase db, string asset ) =>
 		db.GetPartition( asset )?.Root?["DatabaseResource"] is ulong rid ? db.ResByRid.GetValueOrDefault( rid ) : null;

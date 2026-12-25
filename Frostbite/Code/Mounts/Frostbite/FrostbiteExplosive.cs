@@ -65,6 +65,11 @@ public sealed class FrostbiteExplosive : Component, Component.IDamageable
 	/// </summary>
 	[Property] public float BlastForce { get; set; } = 1;
 
+	/// <summary>
+	/// What the blast hits with, in its level's material grid (-1: not known).
+	/// </summary>
+	[Property] public int BlastMaterial { get; set; } = -1;
+
 	[Property] public string Effect { get; set; }
 	[Property] public string Sound { get; set; }
 
@@ -208,6 +213,7 @@ public sealed class FrostbiteExplosive : Component, Component.IDamageable
 		blast.Occlusion = true;
 		blast.DamageOnEnabled = false;
 		blast.Attacker = GameObject;
+		go.AddComponent<FrostbiteBlast>().Material = BlastMaterial;
 		blast.Apply();
 		go.Destroy();
 

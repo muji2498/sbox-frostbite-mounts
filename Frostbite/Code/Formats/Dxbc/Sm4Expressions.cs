@@ -114,6 +114,15 @@ public sealed class Sm4Expressions
 				output[i] = Replace( output[i], id => Nodes[id] is { Op: ScalarOp.Select } n && n.A == hidden.A ? otherwise ? n.B : n.C : null );
 	}
 
+	/// <summary>In a vertex shader, whether a node is made from one of the engine's constants.</summary>
+	public bool ReadsConstant( int node, string name )
+	{
+		if ( _engine is null || Shader.Variables.Where( v => v.Name == name ).Select( v => ((int Slot, int Offset, int Size)?)(v.Slot, v.Offset, v.Size) ).FirstOrDefault() is not { } constant ) return false;
+		return Reach( new[] { node } ).Select( x => Nodes[x] ).Any( n => n is { Op: ScalarOp.Input, Register: EngineRegister }
+			&& _engine.First( e => e.Value == n.Channel / 4 ).Key is ValueTuple<int, int, int> place && place.Item1 == constant.Slot
+			&& (place.Item2 * 4 + n.Channel % 4) * sizeof( float ) is var at && at >= constant.Offset && at < constant.Offset + constant.Size );
+	}
+
 	int Engine( object place, int component )
 	{
 		if ( !_engine.TryGetValue( place, out int index ) ) _engine[place] = index = _engine.Count;

@@ -149,6 +149,16 @@ public sealed record GameConventions
 	// the round that dealt it against the prop's.
 	public bool MaterialGridDamage { get; init; }
 
+	// What a rocket's blast hits with, by its place in a level's material grid: a blast that isn't the game's counts as one.
+	public int BlastMaterial { get; init; } = -1;
+
+	// The surface each of the game's numbered materials steps and sounds like, by the engine's name for it; those left out are the
+	// default one, which is concrete's.
+	public IReadOnlyDictionary<int, string> MaterialSurfaces { get; init; }
+
+	// Which of those materials are leaves, which stop shots but not what brushes through them.
+	public IReadOnlyCollection<int> LeafMaterials { get; init; } = Array.Empty<int>();
+
 	// Whether a prop with a wreck standing in for it (a car blown up whole, say) keeps its sturdy pieces at their last
 	// state rather than leave holes.
 	public bool WreckHoldsPieces { get; init; }

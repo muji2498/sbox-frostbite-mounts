@@ -117,6 +117,40 @@ public sealed class LevelShaderDatabases
 		return null;
 	}
 
+	// The pass that draws a terrain's decal, by its shader's name.
+	public SurfacePass DecalPass( string shaderName )
+	{
+		uint hash = ShaderDatabase.Hash( shaderName );
+		lock ( _lock )
+		{
+			foreach ( var database in _databases.Values )
+				if ( database is not null && (database.Passes.TryGetValue( hash, out var pass ) || database.Decals.TryGetValue( hash, out pass )
+					|| database.Veils.TryGetValue( hash, out pass ) || database.Grounds.TryGetValue( hash, out pass )) ) return pass;
+		}
+		return null;
+	}
+
+	// The pass that draws a terrain's water, by its shader's name: one like any surface's, or one that lights it itself.
+	public SurfacePass WaterPass( string shaderName )
+	{
+		uint hash = ShaderDatabase.Hash( shaderName );
+		lock ( _lock )
+		{
+			foreach ( var database in _databases.Values )
+			{
+				if ( database is null ) continue;
+				if ( !database.Passes.TryGetValue( hash, out var pass ) && !database.Veils.TryGetValue( hash, out pass ) ) continue;
+				var water = pass.ReadBy( Fb2013GBuffer.ReadWater );
+				// What it adds to its colour is what it mirrors.
+				water.Glow = null;
+				foreach ( var (register, _, name) in pass.Read().Textures )
+					if ( Fb2013GBuffer.AroundWater.ContainsKey( name ) ) water.Textures.TryAdd( register, name );
+				return water;
+			}
+		}
+		return null;
+	}
+
 	// The pass that draws a set of a terrain's layers: into what its ground is drawn from, or over that close to the camera.
 	public SurfacePass TerrainPass( string shaderName, bool near )
 	{

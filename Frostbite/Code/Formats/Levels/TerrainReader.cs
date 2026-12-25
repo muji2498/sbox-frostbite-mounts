@@ -38,13 +38,15 @@ public static class TerrainReader
 		return patches;
 	}
 
-	static TerrainTree Tree( AssetDatabase db, string terrainName, bool withLayers )
+	internal static TerrainTree Tree( AssetDatabase db, string terrainName, bool withLayers ) => new( db, TreeData( db, terrainName ), withLayers );
+
+	internal static byte[] TreeData( AssetDatabase db, string terrainName )
 	{
 		var terrain = db.GetPartition( terrainName )?.Root;
 		if ( terrain?.Type != "TerrainData" ) throw new InvalidOperationException( $"{terrainName} isn't terrain" );
 		if ( terrain["TerrainStreamingTreeResource"] is not ulong rid || !db.ResByRid.TryGetValue( rid, out var res ) )
 			throw new InvalidOperationException( $"{terrainName}: no streaming tree" );
-		return new TerrainTree( db, db.GetResData( res ), withLayers );
+		return db.GetResData( res );
 	}
 
 	/// <summary>

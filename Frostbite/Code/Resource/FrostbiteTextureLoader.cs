@@ -65,14 +65,82 @@ sealed class FrostbiteTextureLoader( string name ) : ResourceLoader<FrostbiteGam
 		TexFormat.RGBA32F => ImageFormat.RGBA32323232F,
 		TexFormat.R32F => ImageFormat.R32F,
 		TexFormat.R8 => ImageFormat.I8,
+		TexFormat.R16 => ImageFormat.R16,
 		_ => ImageFormat.None,
 	};
+
+	// The way a texel of a cube faces, by its face and its place on it from -1 to 1.
+	static Vector3 CubeDirection( int face, float u, float v ) => face switch
+	{
+		0 => new Vector3( 1, -v, -u ),
+		1 => new Vector3( -1, -v, u ),
+		2 => new Vector3( u, 1, v ),
+		3 => new Vector3( u, -1, -v ),
+		4 => new Vector3( u, -v, 1 ),
+		_ => new Vector3( -u, -v, -1 ),
+	};
+
+	static (int Face, float U, float V) CubePlace( Vector3 d )
+	{
+		var a = d.Abs();
+		if ( a.x >= a.y && a.x >= a.z ) return d.x > 0 ? (0, -d.z / a.x, -d.y / a.x) : (1, d.z / a.x, -d.y / a.x);
+		if ( a.y >= a.z ) return d.y > 0 ? (2, d.x / a.y, d.z / a.y) : (3, d.x / a.y, -d.z / a.y);
+		return d.z > 0 ? (4, d.x / a.z, -d.y / a.z) : (5, -d.x / a.z, -d.y / a.z);
+	}
+
+	// What a room reflects: a cube of light, its faces turned from the game's axes to the engine's. The game keeps a face's mips
+	// together, largest first; the engine wants a mip's faces together, smallest first.
+	static Texture CreateReflection( TextureResource header, byte[] data, string name )
+	{
+		const int Faces = 6, Texel = 4, Channels = 4;
+		int width = header.Width, mips = Math.Max( 1, (int)header.MipCount ), perFace = 0;
+		var starts = new int[mips];
+		for ( int m = 0; m < mips; m++ )
+		{
+			starts[m] = perFace;
+			int w = Math.Max( 1, width >> m );
+			perFace += w * w * Texel;
+		}
+		if ( width != header.Height || perFace * Faces > data.Length ) return null;
+
+		var light = new ushort[perFace / Texel * Faces * Channels];
+		int to = 0;
+		for ( int m = mips - 1; m >= 0; m-- )
+		{
+			int w = Math.Max( 1, width >> m );
+			for ( int face = 0; face < Faces; face++ )
+				for ( int y = 0; y < w; y++ )
+					for ( int x = 0; x < w; x++, to += Channels )
+					{
+						var way = CubeDirection( face, (x + 0.5f) / w * 2 - 1, (y + 0.5f) / w * 2 - 1 );
+						var (from, u, v) = CubePlace( new Vector3( way.y, way.z, way.x ) );
+						int fx = Math.Clamp( (int)((u + 1) / 2 * w), 0, w - 1 ), fy = Math.Clamp( (int)((v + 1) / 2 * w), 0, w - 1 );
+						uint packed = BitConverter.ToUInt32( data, from * perFace + starts[m] + (fy * w + fx) * Texel );
+						// Nine bits for each colour, and an exponent they share.
+						float scale = MathF.Pow( 2, (int)(packed >> 27) - 24 );
+						light[to] = BitConverter.HalfToUInt16Bits( (Half)((packed & 511) * scale) );
+						light[to + 1] = BitConverter.HalfToUInt16Bits( (Half)((packed >> 9 & 511) * scale) );
+						light[to + 2] = BitConverter.HalfToUInt16Bits( (Half)((packed >> 18 & 511) * scale) );
+						light[to + 3] = BitConverter.HalfToUInt16Bits( Half.One );
+					}
+		}
+		var bytes = new byte[light.Length * sizeof( ushort )];
+		Buffer.BlockCopy( light, 0, bytes, 0, bytes.Length );
+		return Texture.CreateCube( width, width, ImageFormat.RGBA16161616F )
+			.WithName( name )
+			.WithMips( mips )
+			.WithStaticUsage()
+			.WithData( bytes )
+			.Finish();
+	}
 
 	internal static Texture CreateTexture( TextureResource header, byte[] data, string name, int maxSize = int.MaxValue )
 	{
 		if ( data is null ) return null;
 
-		// Only 2D textures and arrays of them: cubemaps and volumes are lighting data.
+		if ( header.Type == TextureType.TT_Cube && header.Format == TexFormat.RGB9E5 ) return CreateReflection( header, data, name );
+
+		// Only 2D textures and arrays of them: other cubemaps and volumes are lighting data.
 		if ( header.Type is not (TextureType.TT_2d or TextureType.TT_2dArray) ) return null;
 
 		var format = MapFormat( header.Format );

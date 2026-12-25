@@ -29,6 +29,10 @@ public sealed record LevelExplosive( float Health, float BlastDamage, float Blas
 	/// The effect it burns with while its fuse runs.
 	/// </summary>
 	public string FuseEffect { get; init; }
+	/// <summary>
+	/// What the blast hits with, by its place in a level's material grid; -1 where it isn't known.
+	/// </summary>
+	public int BlastMaterial { get; init; } = -1;
 }
 
 /// <summary>
@@ -71,6 +75,7 @@ public sealed partial class LevelReader
 				FuseMin = fuse ? F( delay, "MinDelay" ) : 0,
 				FuseMax = fuse ? F( delay, "MaxDelay" ) : 0,
 				FuseEffect = fuse ? EffectsIn( states[delayed] ).FirstOrDefault() : null,
+				BlastMaterial = Deref( explosion["MaterialPair"] )?["Packed"] is IConvertible packed ? MaterialGrid.IndexOf( Convert.ToUInt32( packed ) ) : -1,
 			} );
 			index = Explosives.Count - 1;
 			break;

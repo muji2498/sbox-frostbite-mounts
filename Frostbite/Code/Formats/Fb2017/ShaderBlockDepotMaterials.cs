@@ -34,7 +34,7 @@ public sealed class ShaderBlockDepotMaterials : IMaterialSource
 		return uses;
 	}
 
-	public IMeshMaterials Open( AssetDatabase db, string meshName, bool isWeapon, Action<string> log, uint variation = 0 )
+	public IMeshMaterials Open( AssetDatabase db, string meshName, bool isWeapon, Action<string> log, uint variation = 0, Vector3? ground = null )
 	{
 		ShaderBlockDepot depot = null;
 		if ( DepotOf( db, meshName ) is { } res )

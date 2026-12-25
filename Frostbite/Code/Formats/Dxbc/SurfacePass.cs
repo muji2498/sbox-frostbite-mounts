@@ -26,10 +26,32 @@ public sealed class SurfacePass
 
 	// Whether what it reads beyond its named textures (its level's terrain, say) is taken to be empty.
 	public bool Alone;
+	// Whether its inputs say all there is to know of the surface it's fed: any they don't is the engine's own.
+	public bool Told;
+	// Whether it takes some of its look from the ground it stands on, which the engine keeps in textures of its own.
+	public bool ReadsGround;
+	// Whether it drops every pixel, so that nothing drawn with it is ever seen.
+	public bool Unseen;
 	// The pass that adds the surface's glow over its lit colour, where its game draws that on its own.
 	public SurfacePass Glow;
 	// Reads what the shader gives back out of its targets; null, with why, when it's another kind of pass.
 	public GBufferReader Targets;
+
+	/// <summary>The same pass, what it gives read another way.</summary>
+	public SurfacePass ReadBy( GBufferReader targets ) => new()
+	{
+		Code = Code,
+		Inputs = Inputs,
+		Textures = new( Textures ),
+		Vectors = Vectors,
+		Variables = Variables,
+		Alone = Alone,
+		Told = Told,
+		ReadsGround = ReadsGround,
+		Unseen = Unseen,
+		Glow = Glow,
+		Targets = targets,
+	};
 
 	/// <summary>The shader, its constants named; null when it isn't one.</summary>
 	public Sm4Shader Read()

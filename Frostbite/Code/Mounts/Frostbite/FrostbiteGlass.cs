@@ -68,7 +68,7 @@ public sealed class FrostbiteGlass : Component, Component.IDamageable
 	// The most panes a mesh's glass is split into: each is a renderer and collider of its own.
 	internal const int MostPanes = 16;
 
-	const int MostShards = 40;
+	internal const int MostShards = 40;
 
 	// A shard's longest edge it's split below, in inches.
 	const float ShardSize = 14f;
@@ -140,7 +140,7 @@ public sealed class FrostbiteGlass : Component, Component.IDamageable
 		foreach ( var c in Components.GetAll<Collider>( FindMode.EverythingInSelf ) ) c.Enabled = shown;
 	}
 
-	internal void Break( Vector3 at, Vector3 direction )
+	internal void Break( Vector3 at, Vector3 direction, int shards = MostShards )
 	{
 		if ( _broken ) return;
 		_broken = true;
@@ -150,14 +150,14 @@ public sealed class FrostbiteGlass : Component, Component.IDamageable
 		try { GameObject.Clone( "prefabs/surface/glass_bullet.prefab", new Transform( at, Rotation.LookAt( -direction ) ) ); }
 		catch ( Exception e ) { Log.Trace( $"Frostbite: no glass impact effect: {e.Message}" ); }
 
-		if ( Pane is { } pane ) Shatter( pane, at, direction );
+		if ( Pane is { } pane ) Shatter( pane, at, direction, shards );
 	}
 
-	void Shatter( GlassPane pane, Vector3 at, Vector3 direction )
+	void Shatter( GlassPane pane, Vector3 at, Vector3 direction, int shards )
 	{
 		var world = WorldTransform;
 		var normal = world.Rotation * pane.Normal;
-		foreach ( var (a, b, c) in Split( pane.Triangles ) )
+		foreach ( var (a, b, c) in Split( pane.Triangles, shards ) )
 		{
 			var centre = (a.Position + b.Position + c.Position) / 3;
 			var model = ShardModel( pane, a, b, c, centre );
@@ -180,13 +180,13 @@ public sealed class FrostbiteGlass : Component, Component.IDamageable
 		}
 	}
 
-	IEnumerable<(FrostbiteModelLoader.ModelVertex, FrostbiteModelLoader.ModelVertex, FrostbiteModelLoader.ModelVertex)> Split( FrostbiteModelLoader.ModelVertex[] triangles )
+	IEnumerable<(FrostbiteModelLoader.ModelVertex, FrostbiteModelLoader.ModelVertex, FrostbiteModelLoader.ModelVertex)> Split( FrostbiteModelLoader.ModelVertex[] triangles, int most )
 	{
 		var pieces = new List<(FrostbiteModelLoader.ModelVertex A, FrostbiteModelLoader.ModelVertex B, FrostbiteModelLoader.ModelVertex C)>();
 		for ( int i = 0; i + 2 < triangles.Length; i += 3 ) pieces.Add( (triangles[i], triangles[i + 1], triangles[i + 2]) );
-		if ( pieces.Count > MostShards ) return pieces.OrderByDescending( p => Longest( p.A, p.B, p.C ).Length ).Take( MostShards ).Select( p => (p.A, p.B, p.C) );
+		if ( pieces.Count > most ) return pieces.OrderByDescending( p => Longest( p.A, p.B, p.C ).Length ).Take( most ).Select( p => (p.A, p.B, p.C) );
 
-		while ( pieces.Count < MostShards )
+		while ( pieces.Count < most )
 		{
 			int biggest = 0;
 			float longest = 0;

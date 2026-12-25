@@ -76,13 +76,17 @@ sealed partial class FrostbiteMaterials
 		finally { LoadProfile.Add( "  glow", t0 ); }
 	}
 
-	SurfaceTexture TextureInfo( string name ) => TextureInfos.GetOrAdd( (_host.Ident, name), _ =>
+	SurfaceTexture TextureInfo( string name ) => TextureInfo( _host, name );
+
+	/// <summary>What a shader's translation asks of a texture it reads; null for one the game doesn't have.</summary>
+	public static SurfaceTexture TextureInfo( FrostbiteGameMount host, string name ) => TextureInfos.GetOrAdd( (host.Ident, name), _ =>
 	{
 		// A dim picture of no colour.
 		if ( MoviePlanes.Has( name ) ) return new SurfaceTexture( name == MoviePlanes.Brightness ? new[] { 0.3f, 0, 0, 1 } : new[] { 0.5f, 0, 0, 1 }, new float[4], false );
-		if ( !_db.Res.TryGetValue( name, out var res ) ) return null;
-		var header = _db.ReadTexture( res );
-		var stats = TextureDecoder.Stats( header, _db.GetChunkData( header.ChunkId ) );
+		var db = host.Database;
+		if ( !db.Res.TryGetValue( name, out var res ) ) return null;
+		var header = db.ReadTexture( res );
+		var stats = TextureDecoder.Stats( header, db.GetChunkData( header.ChunkId ) );
 		return stats is { } s ? new SurfaceTexture( s.Mean, s.Deviation, header.IsSrgb ) : null;
 	} );
 }

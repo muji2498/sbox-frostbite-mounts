@@ -28,13 +28,21 @@ struct VertexInput
 {
 	#include "common/vertexinput.hlsl"
 	float4 vColor : COLOR0 < Semantic( Color ); >;
+	// each of the mesh's surfaces to itself, for its part of a lightmap
+	float2 vLightmap : TEXCOORD2 < Semantic( None ); >;
 };
 
 struct PixelInput
 {
 	#include "common/pixelinput.hlsl"
 	float4 vMeshColor : TEXCOORD13;
+	// where in the level's lightmaps it's lit from, and by which place in them, -1 for none
+	centroid float2 vBakedUv : TEXCOORD11;
+	nointerpolation int nBakedPlace : TEXCOORD12;
 };
+
+#define FROSTBITE_LIGHTMAPPED 1
+#include "frostbite/frostbite_lightmap.hlsl"
 
 #if ( PROGRAM == VFX_PROGRAM_VS )
 #include "common/vertex.hlsl"
@@ -43,6 +51,9 @@ struct PixelInput
 {
 	PixelInput o = ProcessVertex( v );
 	o.vMeshColor = v.vColor;
+	o.nBakedPlace = LightmapPlaceOf( o.vVertexColor.rgb );
+	o.vBakedUv = LightmapUv( o.nBakedPlace, v.vLightmap );
+	o.vVertexColor.rgb = 1;
 	return FinalizeVertex( o );
 }
 
@@ -55,11 +66,12 @@ RenderState( SrcBlend, ONE );
 RenderState( DstBlend, INV_SRC_ALPHA );
 RenderState( DepthWriteEnable, false );
 // drawn a little in front of the surface it lies on
-RenderState( DepthBias, -16 );
-RenderState( SlopeScaleDepthBias, -1.0 );
+RenderState( DepthBias, 250 );
+RenderState( SlopeScaleDepthBias, 0.5 );
 
 #include "common/pixel.hlsl"
 #include "frostbite/frostbite_program.hlsl"
+#include "frostbite/frostbite_decal.hlsl"
 
 [shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
@@ -67,25 +79,7 @@ RenderState( SlopeScaleDepthBias, -1.0 );
 	// nothing to draw until its program is compiled in
 	if ( !program.Ran ) discard;
 
-	// a glow counts in full however little of the surface is there, so it's lit as a little at least
-	float there = max( program.Opacity, 0.01 );
-
-	Material m = Material::Init();
-	m.Albedo           = program.Albedo * ( program.Opacity / there );
-	m.Opacity          = 1;
-	m.Roughness        = program.Smoothness >= 0 ? saturate( 1.0 - program.Smoothness ) : 0.5;
-	m.Metalness        = max( program.Metalness, 0 );
-	m.AmbientOcclusion = 1;
-	m.TintMask         = 1;
-	m.Transmission     = 0;
-	m.Emission         = program.Emission / there;
-
-	m.Normal        = dot( program.Normal, program.Normal ) > 0.5 ? program.Normal : normalize( i.vNormalWs );
-	m.WorldTangentU = i.vTangentUWs;
-	m.WorldTangentV = i.vTangentVWs;
-	m.TextureCoords = i.vTextureCoords.xy;
-
-	return float4( ShadingModelStandard::Shade( i, m ).rgb * there, 1 - program.Through );
+	return ShadeDecal( i, program );
 }
 
 #endif // PS

@@ -20,12 +20,28 @@ public sealed record FrostbiteFormats
 
 	// Null where the light baked for the game's levels isn't read.
 	public IBakedLightReader BakedLight { get; init; }
+
+	// Null where what's drawn over the game's terrains isn't read.
+	public ITerrainDecalReader TerrainDecals { get; init; }
+
+	// Null where what's scattered over the game's terrains isn't read.
+	public ITerrainScatterReader TerrainScatter { get; init; }
+
+	// Null where what the game's objects collide as isn't read.
+	public ICollisionReader Collision { get; init; }
+
+	// Null where how the game's buildings come apart isn't read.
+	public IStructureReader Structures { get; init; }
 }
 
 public interface IBakedLightReader
 {
 	// The grids of probes the light was baked into, those that count over others first; none where the asset holds no light.
 	IReadOnlyList<BakedProbeGrid> ReadProbes( AssetDatabase db, LevelBakedLight baked );
+	// The light baked onto the meshes' surfaces; null where the asset holds none.
+	LevelLightmap ReadLightmap( AssetDatabase db, LevelBakedLight baked );
+	// The names of the pictures its rooms reflect, in the order the level lists the rooms.
+	IReadOnlyList<string> ReadReflections( AssetDatabase db, LevelBakedLight baked );
 }
 
 public interface IMeshSetReader
@@ -54,8 +70,9 @@ public sealed record DrivenGlow( Vector3 Base, Dictionary<string, (Vector3 X, Ve
 
 public interface IMaterialSource
 {
-	// With variation, as the object variation of that name hash draws it.
-	IMeshMaterials Open( AssetDatabase db, string meshName, bool isWeapon, Action<string> log, uint variation = 0 );
+	// With variation, as the object variation of that name hash draws it. One that takes some of its look from the ground
+	// it stands on does so from ground of a linear colour, where that's given.
+	IMeshMaterials Open( AssetDatabase db, string meshName, bool isWeapon, Action<string> log, uint variation = 0, Vector3? ground = null );
 
 	// Opens what a level's meshes are drawn with, before any of them load.
 	void LoadShaders( AssetDatabase db, string level ) { }
@@ -69,6 +86,16 @@ public interface IMaterialSource
 
 	// The pass that draws a set of a terrain's layers, by its shader's name: from afar, or what's added close to the camera.
 	SurfacePass TerrainPass( AssetDatabase db, string shader, bool near ) => null;
+
+	// The pass that draws one of a terrain's decals, by its shader's name.
+	SurfacePass DecalPass( AssetDatabase db, string shader ) => null;
+
+	// The pass that draws one of a terrain's rivers or lakes, by its shader's name.
+	SurfacePass WaterPass( AssetDatabase db, string shader ) => null;
+
+	// The pass that says how thickly things grow on a set of a terrain's layers, or how much a decal keeps from growing
+	// through it, by its shader's name.
+	SurfacePass ScatterPass( AssetDatabase db, string shader ) => null;
 
 	// The textures a compiled shader graph samples, including shared maps.
 	IEnumerable<string> ShaderTextures( AssetDatabase db, string shader ) => Array.Empty<string>();
@@ -127,6 +154,8 @@ public interface IMeshMaterials
 	// The section's own pixel shader, as its level compiled it; with decal, the one that only blends it over what's
 	// under it, of a section that has no other.
 	SurfaceShader Shader( MeshSetSection section, int sectionIndex, bool decal ) => null;
+	// Whether anything the section draws is ever seen: its own shader can drop all of it.
+	bool Shows( MeshSetSection section ) => true;
 	// Whether its glass is drawn by its own shader too, where that can be read.
 	bool ReadsGlass => false;
 	// The section's colour recipe, read from its compiled pixel shader; null when there is none.

@@ -13,8 +13,13 @@ public sealed record LevelSpawn( Matrix Transform, string GameMode, bool Alterna
 
 public readonly record struct LevelWater( Matrix Transform, string Shader, float Waves, int Enabled = -1 );
 
+/// <summary>
+/// A placed mesh, and which of the level's movers, switches and so on it goes by; -1 for none.
+/// </summary>
+/// <param name="Fixture">The parts of it that go with a wall they're on as it breaks, each by itself: none for one that goes whole, null for one that stays.</param>
 public readonly record struct LevelMesh( string Mesh, Matrix Transform, int Mover = -1, int Explosive = -1, int Enabled = -1, int Visible = -1, int Breakable = -1,
-	int Animation = -1, int[] ShaderValues = null, int Destructible = -1, bool Loose = false, uint Variation = 0, bool Ladder = false );
+	int Animation = -1, int[] ShaderValues = null, int Destructible = -1, bool Loose = false, uint Variation = 0, bool Ladder = false,
+	int Structure = -1, int[] Fixture = null );
 
 /// <summary>
 /// A placed light. A Photometric one's Color is in candela, and falls off by the squared distance in meters plus Offset.
@@ -248,6 +253,10 @@ public sealed partial class LevelReader
 
 			case "DynamicEnlightenEntityData":
 				if ( o.Get( "Enable", true ) && NameOf( o["EnlightenData"] ) is { } scene ) _lightScenes.Add( scene );
+				return;
+
+			case "IndirectCubeMapData":
+				ReadReflection( partition, o, parent );
 				return;
 
 			case "MovieEntityData":
@@ -494,7 +503,7 @@ public sealed partial class LevelReader
 					if ( _animation < 0 ) _animation = OwnAnimation( blueprint );
 					// A dynamic model is one physics moves: knocked over, pushed about.
 					bool loose = entity.Type == "DynamicModelEntityData" && explosive < 0;
-					try { AddMesh( mesh, world, explosive, destructible: explosive < 0 ? DestructibleOf( entity ) : -1, loose: loose, ladder: IsLadder( entity ) ); }
+					try { AddMesh( mesh, world, explosive, destructible: explosive < 0 ? DestructibleOf( entity ) : -1, loose: loose, ladder: IsLadder( entity ), structure: StructureOf( entity ), fixture: FixtureOf( entity ) ); }
 					finally { _animation = outerAnimation; }
 				}
 				else Count( "ObjectBlueprint " + entity.Type );
@@ -544,6 +553,8 @@ public sealed partial class LevelReader
 			var mesh = MeshName( member["MeshAsset"] );
 			var type = Find( member["MemberType"] );
 			var destructible = DestructibleOf( type );
+			int structure = StructureOf( type );
+			var fixture = FixtureOf( type );
 			bool ladder = IsLadder( type );
 			int count = ToInt( member["InstanceCount"] );
 			var transforms = member.GetArray( "InstanceTransforms" );
@@ -554,7 +565,7 @@ public sealed partial class LevelReader
 			{
 				var outer = _variation;
 				if ( i < variations.Count && unchecked((uint)ToInt( variations[i] )) is not 0 and var own ) _variation = own;
-				AddMesh( mesh, transform, breakable: breakable( index, i ), destructible: destructible, ladder: ladder );
+				AddMesh( mesh, transform, breakable: breakable( index, i ), destructible: destructible, ladder: ladder, structure: structure, fixture: fixture );
 				_variation = outer;
 			}
 
@@ -741,7 +752,8 @@ public sealed partial class LevelReader
 	};
 
 	// Places a mesh, unless the game draws it with an effect shader (fx/).
-	void AddMesh( string mesh, Matrix transform, int explosive = -1, int breakable = -1, int destructible = -1, bool loose = false, bool ladder = false )
+	void AddMesh( string mesh, Matrix transform, int explosive = -1, int breakable = -1, int destructible = -1, bool loose = false, bool ladder = false,
+		int structure = -1, int[] fixture = null )
 	{
 		if ( mesh.StartsWith( "fx/", StringComparison.OrdinalIgnoreCase ) || mesh.Contains( "/fx/", StringComparison.OrdinalIgnoreCase )
 			|| mesh.StartsWith( "levels/frontend/", StringComparison.OrdinalIgnoreCase )
@@ -751,8 +763,8 @@ public sealed partial class LevelReader
 			return;
 		}
 		// One the logic breaks stays whole until then.
-		if ( breakable >= 0 ) destructible = -1;
-		Meshes.Add( new LevelMesh( mesh, transform, _mover, explosive, _enabledSwitch, _visibleSwitch, breakable, _animation, _shaderValues, destructible, loose, _variation, ladder ) );
+		if ( breakable >= 0 ) destructible = structure = -1;
+		Meshes.Add( new LevelMesh( mesh, transform, _mover, explosive, _enabledSwitch, _visibleSwitch, breakable, _animation, _shaderValues, destructible, loose, _variation, ladder, structure, fixture ) );
 	}
 
 	readonly Dictionary<string, bool> _drawnAsEffect = new( StringComparer.OrdinalIgnoreCase );

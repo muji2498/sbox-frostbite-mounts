@@ -10,8 +10,8 @@ Frostbite/                     s&box project (open frostbite.sbproj in the edito
   Assets/shaders/frostbite/    frostbite_model.shader - unpacks Frostbite's packed texture layouts; others for sky, glass, water, decals, particles...
   Code/
     Formats/                   engine-independent Frostbite reader (no s&box dependency)
-      FrostbiteFormats.cs      the reader interfaces a game's formats are picked through (data layout, MeshSet, texture, materials, baked light)
-      Fb2013/                  early Frostbite 3 (BF4, BFH): SuperBundleFileSystem, its MeshSet, texture, material and baked light readers, and its own indexes (mesh variation databases, level shader databases)
+      FrostbiteFormats.cs      the reader interfaces a game's formats are picked through (data layout, MeshSet, texture, materials, baked light, terrain decals and scatter, collision, how buildings come apart)
+      Fb2013/                  early Frostbite 3 (BF4, BFH): SuperBundleFileSystem, its MeshSet, texture, material, baked light, terrain decal and scatter readers, its Havok collision and destruction, and its own indexes (mesh variation databases, level shader databases)
       Fb2017/                  late Frostbite 3 (SWBF2, BFV): ManifestFileSystem and its MeshSet, texture and material readers, and its level render databases
       Dxbc/                    the games' compiled pixel shaders: bytecode, expressions, and their translation to HLSL
       Compression/             managed ZStd and LZ4 decoders (native DLLs can't be used in s&box)
@@ -74,6 +74,8 @@ dotnet run -c Release -- --game swbf2 weapons          # list SWBF2 weapon stats
 dotnet run -c Release -- --game bf4 levellist          # every level with its name id and loading screens
 dotnet run -c Release -- --game bf4 terrainall         # every level's terrain: tile width, tiles placed, patches
 dotnet run -c Release -- --game bf4 terrainground <level> [out.png x z metres]  # a terrain's layers checked against the game's shaders, and a picture of it from above
+dotnet run -c Release -- --game bf4 terraindecals [level...]  # the roads, markings and rivers over a level's ground, or every level's, and what fails of their shaders
+dotnet run -c Release -- --game bf4 terrainscatter [level...]  # the grass, plants and stones scattered over a level's ground, or every level's: how many stand round its spawns, and what fails of their shaders
 dotnet run -c Release -- --game bf4 sbpatch <sb> [i]   # rebuild one delta-patched bundle and check its sizes
 dotnet run -c Release -- --game bf4 translate <level> [mesh]  # translate a level's pixel shaders, check them and count what fails by cause (HLSL=1 prints them)
 dotnet run -c Release -- --game swbf2 programs <level> [filter]  # the same for a level of either game, through the shared materials
@@ -84,6 +86,10 @@ dotnet run -c Release -- --game swbf2 sounddecode <folder> [count]  # decode sou
 dotnet run -c Release -- --game swbf2 cuberamp <texture...>  # a grading cube's greys and the ramps of its edges
 dotnet run -c Release -- --game bf4 combatareas <level>  # a level's combat areas
 dotnet run -c Release -- --game bf4 bakedprobes [level...]  # the light baked into a level's probes, or every level's
+dotnet run -c Release -- --game bf4 collision [level...]  # what the objects of a level collide as, or of every level: shapes for each role, and their materials
+dotnet run -c Release -- --game bf4 structures [level...]  # the buildings and walls of a level that come apart, or of every level: their pieces, what holds them together and what's left of them
+dotnet run -c Release -- --game bf4 groundmaterials [level...]  # what a level's ground is made of, or every level's, and the surface it steps like
+dotnet run -c Release -- --game bf4 lightmaps [level...]  # a level's lightmaps, how many of its meshes have a place in them, and the rooms that reflect themselves, or every level's
 ```
 
 It targets .NET 11. There are many more commands; `Tests.cs` lists them all.

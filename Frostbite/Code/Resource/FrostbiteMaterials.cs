@@ -17,6 +17,7 @@ sealed partial class FrostbiteMaterials
 	public const string FlowShaderPath = "shaders/frostbite/frostbite_waterflow.shader";
 	public const string ReticleShaderPath = "shaders/frostbite/frostbite_reticle.shader";
 	public const string MultiplyShaderPath = "shaders/frostbite/frostbite_multiply.shader";
+	public const string ScatterShaderPath = "shaders/frostbite/frostbite_scatter.shader";
 
 	// The resource system holds a material made in code only weakly, and a Model only caches its managed Materials
 	// lazily on first access. Anchor keeps created materials alive through model construction and ties them to the
@@ -79,6 +80,11 @@ sealed partial class FrostbiteMaterials
 	/// <summary>Whether the mesh is foliage: its colour maps with an alpha mask are its leaves' cards, drawn cut out by it.</summary>
 	public bool Foliage { get; init; }
 
+	/// <summary>Whether the mesh is one of the many scattered over a terrain's ground, whose shader stands them there.</summary>
+	public bool Scattered { get; init; }
+
+	string Shader => Scattered ? ScatterShaderPath : ShaderPath;
+
 	/// <summary>Whether a material made here is foliage's leaves, cut out by its colour map's alpha.</summary>
 	public bool IsLeaves( Material material ) => material is not null && _leaves.Contains( material );
 
@@ -93,7 +99,7 @@ sealed partial class FrostbiteMaterials
 		_leaves.Add( material );
 	}
 
-	public FrostbiteMaterials( FrostbiteGameMount host, AssetDatabase db, string meshName, uint variation = 0 )
+	public FrostbiteMaterials( FrostbiteGameMount host, AssetDatabase db, string meshName, uint variation = 0, Vector3? ground = null )
 	{
 		_host = host;
 		_db = db;
@@ -101,8 +107,11 @@ sealed partial class FrostbiteMaterials
 		_variation = variation;
 		_meshWords = Words( FileName( meshName ).Replace( "_mesh", "" ) );
 
-		_sources = db.Formats.Materials.Open( db, meshName, IsWeapon, message => Log.Trace( $"{host.Title}: {message}" ), variation );
+		_sources = db.Formats.Materials.Open( db, meshName, IsWeapon, message => Log.Trace( $"{host.Title}: {message}" ), variation, ground );
 	}
+
+	/// <summary>Whether anything a section draws is ever seen.</summary>
+	public bool Shows( MeshSetSection section ) => _sources.Shows( section );
 
 	enum Role { None, Color, Normal }
 
@@ -117,10 +126,10 @@ sealed partial class FrostbiteMaterials
 		}
 		// A film its game blends over what's under it (water in a drain, a distant card's smoke): its own shader gives
 		// colour and coverage. Window glass has its own.
-		if ( (!glass && !window || _sources.ReadsGlass) && Decal( name, section, sectionIndex ) is { } decal ) return decal;
+		if ( !Scattered && (!glass && !window || _sources.ReadsGlass) && Decal( name, section, sectionIndex ) is { } decal ) return decal;
 
 		long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-		var material = New( name, glass ? GlassShaderPath : ShaderPath );
+		var material = New( name, glass ? GlassShaderPath : Shader );
 		LoadProfile.Add( "  Material.Create", t0 );
 
 		// The mesh variation databases name the section's maps outright.

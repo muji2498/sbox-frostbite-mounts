@@ -12,5 +12,9 @@ public static class Fb2013Formats
 		Texture = new Fb2013TextureReader(),
 		Materials = new MeshVariationMaterials(),
 		BakedLight = new EnlightenReader(),
+		TerrainDecals = new TerrainDecalReader(),
+		TerrainScatter = new TerrainScatterReader(),
+		Collision = new CollisionReader(),
+		Structures = new StructureReader(),
 	};
 }

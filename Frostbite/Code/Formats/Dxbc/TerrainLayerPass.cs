@@ -31,7 +31,23 @@ public sealed class TerrainLayerPass
 	public Dictionary<int, string> Textures { get; private init; }
 
 	// The engine's own textures. Any other holds nothing: no hole blown in the ground, no reflection.
-	const string Heights = "texture_heightfieldAtlas", Mask = "texture_maskMap", Tint = "texture_globalColorMap", FarColor = "texture_virtualTextureAtlas0", FarNormal = "texture_virtualTextureAtlas1";
+	internal const string Mask = "texture_maskMap";
+	const string Heights = "texture_heightfieldAtlas", Tint = "texture_globalColorMap", FarColor = "texture_virtualTextureAtlas0", FarNormal = "texture_virtualTextureAtlas1";
+
+	static string Bare( string variable ) => variable.StartsWith( "external_", StringComparison.Ordinal ) ? variable["external_".Length..] : variable;
+
+	/// <summary>
+	/// What a terrain shader's constants are for it to be given places in the world, and to read each layer's mask at a place of its own
+	/// that says which it is; null for one that's something else.
+	/// </summary>
+	internal static float[] Placed( string variable )
+	{
+		var name = Bare( variable );
+		const string before = "worldToMask", after = "UvTransform";
+		if ( name.StartsWith( before, StringComparison.Ordinal ) && int.TryParse( name.AsSpan( before.Length, name.Length - before.Length - after.Length ), NumberStyles.Integer, CultureInfo.InvariantCulture, out int mask ) )
+			return new float[] { 0, 0, mask, 0 };
+		return name is "clipToWorldSpaceXzTransform" or "worldToHeightfieldUvTransform" ? new float[] { 1, 1, 0, 0 } : null;
+	}
 
 	public static bool IsNear( Sm4Shader shader ) => shader.Textures.Any( t => t.Name == FarColor );
 
@@ -47,14 +63,10 @@ public sealed class TerrainLayerPass
 		bool near = IsNear( shader );
 		var names = shader.Textures.ToDictionary( t => t.Register, t => t.Name );
 
-		// Each mask is read at a place of its own that says which it is.
 		float[] Constant( string variable )
 		{
-			var name = variable.StartsWith( "external_", StringComparison.Ordinal ) ? variable["external_".Length..] : variable;
-			const string before = "worldToMask", after = "UvTransform";
-			if ( name.StartsWith( before, StringComparison.Ordinal ) && int.TryParse( name.AsSpan( before.Length, name.Length - before.Length - after.Length ), NumberStyles.Integer, CultureInfo.InvariantCulture, out int mask ) )
-				return new float[] { 0, 0, mask, 0 };
-			if ( name is "clipToWorldSpaceXzTransform" or "worldToHeightfieldUvTransform" ) return new float[] { 1, 1, 0, 0 };
+			if ( Placed( variable ) is { } placed ) return placed;
+			var name = Bare( variable );
 			if ( name == "heightmapWorldSizeY" ) return new float[] { 1 };
 			// Heights a metre apart, in metres.
 			if ( name == "heightfieldPixelSizeAndAspect" ) return new float[] { 1, 1, 1, 1 };

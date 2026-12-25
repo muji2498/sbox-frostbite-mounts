@@ -38,6 +38,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		FrostbiteModelLoader.Release( Ident );
 		LiveResources.Release( Ident );
 		FrostbiteShaderPrograms.Release( Ident );
+		FrostbiteGroundCover.Release( Ident );
 		_text = null; _textLoaded = false;
 		Database?.Dispose();
 		Database = null;
@@ -102,6 +103,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		{
 			context.Add( ResourceType.Scene, level, new FrostbiteLevelLoader( level ) );
 			context.Add( ResourceType.Model, FrostbiteTerrainLoader.NameOf( level ), new FrostbiteTerrainLoader( level ) );
+			if ( Database.Formats.TerrainDecals is not null ) context.Add( ResourceType.Model, FrostbiteTerrainDecalLoader.NameOf( level ), new FrostbiteTerrainDecalLoader( level ) );
 			context.Add( ResourceType.Material, FrostbiteSkyLoader.NameOf( level ), new FrostbiteSkyLoader( level ) );
 			context.Add( ResourceType.Texture, FrostbiteColorGradeLoader.NameOf( level ), new FrostbiteColorGradeLoader( level ) );
 			if ( displayGrades ) context.Add( ResourceType.Material, FrostbiteDisplayGradeLoader.NameOf( level ), new FrostbiteDisplayGradeLoader( level ) );
@@ -153,6 +155,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		// A model that's yet to be collected has to be read again all the same: reading it is what lists its parts and glass.
 		LiveResources.Release( Ident );
 		FrostbiteShaderPrograms.ReleaseListed( Ident );
+		FrostbiteGroundCover.Release( Ident );
 		FrostbiteMovie.Release( Ident );
 		FrostbiteEffect.ClearCaches();
 	}
@@ -166,6 +169,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		FrostbiteModelLoader.Release( Ident );
 		LiveResources.Release( Ident );
 		FrostbiteShaderPrograms.Release( Ident );
+		FrostbiteGroundCover.Release( Ident );
 		_text = null; _textLoaded = false;
 		Database?.Dispose();
 		Database = null;

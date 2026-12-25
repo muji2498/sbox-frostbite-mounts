@@ -73,7 +73,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		timer.Mark( "shaders" );
 
 		// The terrain is read, and the meshes' buffers and textures decoded, on worker threads while the meshes build.
-		if ( level.Terrain is not null ) FrostbiteTerrainLoader.ReadAhead( Host.Ident, levelName, db, level.Terrain );
+		if ( level.Terrain is not null ) FrostbiteTerrainLoader.ReadAhead( Host, levelName, db, level.Terrain );
 		db.PrefetchMeshes( level.Meshes.Select( m => m.Mesh ) );
 		timer.Mark( "prefetch" );
 		using var ahead = db.DecodeAhead( db.ReadsOfMeshes( level.Meshes.Select( m => m.Mesh ) ) );
@@ -148,7 +148,11 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			}
 		}
 
+		var lightmaps = AddBakedLight( root, level );
+		timer.Mark( "baked light" );
+
 		FrostbiteDestructible.Register( LevelKey, level.Destructibles );
+		FrostbiteStructure.Register( LevelKey, level.Structures );
 		var movers = AddMovers( root, level );
 		var doors = AddDoors( root, level, movers );
 		AddAutomaticDoors( root, level, movers );
@@ -193,6 +197,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 				bool moves = mesh.Mover >= 0;
 				var go = new GameObject( moves ? movers[mesh.Mover] : parent, true, moves ? FileName( group.Key ) : null );
 				go.WorldTransform = ToTransform( mesh.Transform );
+				NoteFixture( go, mesh, model, variation );
 				if ( mesh.Animation >= 0 )
 				{
 					var skinned = go.AddComponent<SkinnedModelRenderer>();
@@ -225,9 +230,11 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 						windows.Enabled = true;
 						windows.Build();
 					}
+					if ( mesh.Structure >= 0 && !moves ) AddStructure( go, mesh.Structure, level.Structures[mesh.Structure], group.Key, variation, index );
 					if ( mesh.ShaderValues is { Length: > 0 } && AddShaderValues( go, renderer, level, group.Key, mesh.ShaderValues, mesh.Variation ) )
 					{
 						if ( mesh.Ladder ) { AddLadder( go, model, !moves ); ladders++; }
+						lightmaps?.Light( go, mesh );
 						placed++;
 						continue;
 					}
@@ -240,6 +247,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 					else unplayed++;
 					if ( boat ) go.AddComponent<FrostbiteFloating>();
 				}
+				lightmaps?.Light( go, mesh );
 				if ( mesh.Ladder ) { AddLadder( go, model, !moves ); ladders++; }
 				if ( mesh.Explosive >= 0 ) AddExplosive( go, level.Explosives[mesh.Explosive], index );
 				if ( moves && level.Movers[mesh.Mover].Door is >= 0 and var door ) go.AddComponent<FrostbiteDoorHandle>().Door = doors[door];
@@ -273,6 +281,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		Log.Info( $"{Host.Title} {levelName} meshes: {LoadProfile.Take()}" );
 		if ( playArea.Known ) Log.Info( $"{Host.Title} {levelName}: {unplayed} meshes outside the play area ({playArea.Count} combat areas) left without colliders" );
 
+		AddFixtures();
 		timer.Mark( "meshes" );
 
 		var spawns = new GameObject( root, true, "Spawn Points" );
@@ -301,8 +310,21 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 				colliders.First.Add( collider );
 				terrain = true;
 			}
+			if ( db.Formats.TerrainDecals is not null && Model.Load( $"mount://{Host.Ident}/{FrostbiteTerrainDecalLoader.NameOf( levelName )}.vmdl" ) is { IsError: false } decals )
+			{
+				var renderer = new GameObject( root, true, "Terrain Decals" ).AddComponent<ModelRenderer>();
+				renderer.Model = decals;
+				renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
+			}
+			timer.Mark( "terrain" );
+			if ( FrostbiteGroundCover.Prepare( Host, levelName ) )
+			{
+				var cover = new GameObject( root, true, "Ground Cover" ).AddComponent<FrostbiteGroundCover>();
+				cover.Mount = Host.Ident;
+				cover.Level = levelName;
+			}
+			timer.Mark( "ground cover" );
 		}
-		timer.Mark( "terrain" );
 
 		AddAmbience( root, level );
 		timer.Mark( "sound" );
@@ -471,11 +493,12 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 	}
 
 	// A small model with health left without shapes (its hull failed to build) collides with a box of its bounds, as a prop does.
-	// Any other model without shapes has none on purpose: a shadow shell's box would seal the rooms beneath it, and
-	// foliage's leaves are walked through.
+	// Any other model without shapes has none on purpose: a shadow shell's box would seal the rooms beneath it, a window's
+	// panes collide on their own, and foliage's leaves are walked through. What the game has things pass through collides with nothing, whatever its model has.
 	// Built disabled, to be turned on later, where given a list.
 	void AddCollider( GameObject go, Model model, string mesh, bool isStatic, List<Collider> later = null )
 	{
+		if ( Host.Database is not { } db || db.Formats.Collision?.IsPassedThrough( db, mesh ) == true ) return;
 		if ( (model.Physics?.Parts?.Sum( p => p.Hulls.Count() + p.Meshes.Count() + p.Spheres.Count() + p.Capsules.Count() ) ?? 0) > 0 )
 		{
 			var collider = go.Components.Create<ModelCollider>( later is null );
@@ -483,10 +506,10 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			later?.Add( collider );
 			return;
 		}
-		if ( Frostbite.Resources.MeshWiggle.Of( Host.Database, mesh ) is not null ) return;
+		if ( Frostbite.Resources.MeshWiggle.Of( db, mesh ) is not null || FrostbiteGlass.Panes.ContainsKey( (Host.Ident, mesh) ) ) return;
 		var size = model.Bounds.Transform( go.WorldTransform ).Size;
 		if ( MathF.Max( size.x, MathF.Max( size.y, size.z ) ) > FrostbiteProps.LargestProp
-			|| Host.Database is not { } db || !Frostbite.Levels.DamageParts.HasHealth( db, mesh ) )
+			|| !Frostbite.Levels.DamageParts.HasHealth( db, mesh ) )
 			return;
 		var box = go.Components.Create<BoxCollider>( later is null );
 		box.Scale = model.Bounds.Size;
@@ -565,6 +588,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		explosive.BlastRadius = data.BlastRadius * FrostbiteModelLoader.Scale;
 		explosive.InnerBlastRadius = data.InnerBlastRadius * FrostbiteModelLoader.Scale;
 		explosive.BlastForce = data.BlastImpulse / 1000f;
+		explosive.BlastMaterial = data.BlastMaterial;
 		explosive.Effect = data.Effect;
 		if ( data.Sound is { } sound ) explosive.Sound = $"mount://{Host.Ident}/{FrostbiteAmbienceLoader.OncePath( sound )}";
 		explosive.RespawnMin = data.RespawnMin;

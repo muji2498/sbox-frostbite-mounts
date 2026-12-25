@@ -18,6 +18,7 @@ public sealed class DecodedSection
 	public Vector4[] Tangents; // xyz + binormal sign
 	public Vector2[] TexCoords0;
 	public Vector2[] TexCoords1;
+	public Vector2[] LightmapUvs; // each surface to itself, from 0 to 1
 	public uint[] Colors;
 	public ushort[] BoneIndices; // 4 per vertex (largest weights)
 	public byte[] BoneWeights;   // 4 per vertex
@@ -33,7 +34,7 @@ public static class MeshDecoder
 	// VertexElementUsage
 	const byte Pos = 0x01, BoneIndices = 0x02, BoneIndices2 = 0x03, BoneWeights = 0x04, BoneWeights2 = 0x05,
 		Normal = 0x06, Tangent = 0x07, Binormal = 0x08, BinormalSign = 0x09, Color0 = 0x1E,
-		TexCoord0 = 0x21, TexCoord1 = 0x22, TangentSpace = 0x34;
+		TexCoord0 = 0x21, TexCoord1 = 0x22, LightmapUv = 0x2A, TangentSpace = 0x34;
 
 	// VertexElementFormat
 	const byte Float = 0x01, Float2 = 0x02, Float3 = 0x03, Float4 = 0x04, Half = 0x05, Half2 = 0x06, Half3 = 0x07, Half4 = 0x08,
@@ -177,6 +178,13 @@ public static class MeshDecoder
 							d.TexCoords1[i] = new Vector2( v.x, v.y );
 							break;
 						}
+					case LightmapUv:
+						{
+							d.LightmapUvs ??= new Vector2[count];
+							var v = ReadFloat4( buffer, p, e.Format );
+							d.LightmapUvs[i] = new Vector2( v.x, v.y );
+							break;
+						}
 					case Color0:
 						{
 							d.Colors ??= new uint[count];
@@ -290,6 +298,7 @@ public static class MeshDecoder
 			Tangents = Take( d.Tangents ),
 			TexCoords0 = Take( d.TexCoords0 ),
 			TexCoords1 = Take( d.TexCoords1 ),
+			LightmapUvs = Take( d.LightmapUvs ),
 			Colors = Take( d.Colors ),
 			BoneIndices = Take( d.BoneIndices, 4 ),
 			BoneWeights = Take( d.BoneWeights, 4 ),

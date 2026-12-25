@@ -137,6 +137,14 @@ public static class TextureDecoder
 
 	public static float SrgbToLinear( float v ) => v <= 0.04045f ? v / 12.92f : MathF.Pow( (v + 0.055f) / 1.055f, 2.4f );
 
+	/// <summary>One texel of a BC1 block, by its place in the block's rows.</summary>
+	public static Vector3 Bc1Texel( byte[] data, int at, int texel )
+	{
+		var block = new float[64];
+		Colour( data, at, block, true );
+		return new Vector3( block[texel * 4], block[texel * 4 + 1], block[texel * 4 + 2] );
+	}
+
 	static void Colour( byte[] data, int at, float[] block, bool bc1 )
 	{
 		ushort c0 = (ushort)(data[at] | data[at + 1] << 8), c1 = (ushort)(data[at + 2] | data[at + 3] << 8);

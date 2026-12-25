@@ -99,9 +99,16 @@ public sealed class FrostbiteLightmap : Component
 	public static string FolderOf( string mount, string levelName, string gameMode = null ) =>
 		$"lightmaps/{mount}/{levelName[(levelName.LastIndexOf( '/' ) + 1)..]}" + (gameMode is null ? "" : $"/{gameMode}");
 
+	/// <summary>
+	/// Whether the level has been baked, or is being.
+	/// </summary>
+	internal bool Baked => Suspended || HasBake;
+
+	bool HasBake => !string.IsNullOrEmpty( Manifest ) && FileSystem.Mounted.FileExists( Manifest );
+
 	protected override void OnStart()
 	{
-		if ( Suspended || string.IsNullOrEmpty( Manifest ) || !FileSystem.Mounted.FileExists( Manifest ) ) return;
+		if ( Suspended || !HasBake ) return;
 		try { Apply( Json.Deserialize<FrostbiteBakeManifest>( FileSystem.Mounted.ReadAllText( Manifest ) ) ); }
 		catch ( Exception e ) { Log.Warning( $"Frostbite: couldn't apply the bake {Manifest}: {e.Message}" ); }
 	}

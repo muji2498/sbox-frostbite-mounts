@@ -34,6 +34,12 @@ public sealed class TerrainLayers
 			.Split( '_', StringSplitOptions.RemoveEmptyEntries ).Select( l => byte.Parse( l.AsSpan( 0, l.IndexOf( 'M' ) ), NumberStyles.None, CultureInfo.InvariantCulture ) ).ToArray();
 	}
 
+	/// <summary>
+	/// One of the shaders that say how thickly things grow on a set of layers that meet: the layers whose masks it's given, and those it
+	/// answers for, in its order.
+	/// </summary>
+	public readonly record struct Growth( string Shader, byte[] Layers, byte[] Masks, byte[] Outputs );
+
 	/// <summary>Null where the source doesn't keep a terrain's shaders, or none of them can be read.</summary>
 	public static TerrainLayers Read( AssetDatabase db, string terrainName, string levelName )
 	{
@@ -58,7 +64,10 @@ public sealed class TerrainLayers
 	}
 
 	/// <summary>The shaders a terrain's layer combinations resource names, each once.</summary>
-	public static List<Combination> Combinations( byte[] data )
+	public static List<Combination> Combinations( byte[] data ) => Combinations( data, out _ );
+
+	/// <summary>The same, with those for what grows on each set of layers.</summary>
+	public static List<Combination> Combinations( byte[] data, out List<Growth> growths )
 	{
 		using var reader = new BinaryReader( new MemoryStream( data ) );
 		string Text()
@@ -69,20 +78,21 @@ public sealed class TerrainLayers
 		}
 		byte[] Bytes() => reader.ReadBytes( reader.ReadInt32() );
 
+		growths = new();
+		var grown = new HashSet<string>();
 		var found = new Dictionary<string, Combination>();
 		Text(); // the shader for ground without layers
 		reader.ReadByte(); // whether it can be blown up
 		for ( int sets = reader.ReadInt32(); sets > 0; sets-- )
 		{
-			Bytes(); // its layers
+			var layers = Bytes();
 			int count = reader.ReadInt32();
 			reader.ReadByte(); // the last level its masks are made at
 			for ( ; count > 0; count-- )
 			{
-				Bytes(); // the masks given
-				Bytes(); // and those made of them
-				Text();
+				var (masks, outputs, shader) = (Bytes(), Bytes(), Text());
 				reader.ReadByte(); // level
+				if ( shader.Length > 0 && grown.Add( shader ) ) growths.Add( new Growth( shader, layers, masks, outputs ) );
 			}
 			for ( count = reader.ReadInt32(); count > 0; count-- )
 			{
@@ -147,16 +157,32 @@ public sealed class TerrainLayers
 		return pass.Whole.Select( x => values[x] ).ToArray();
 	}
 
-	static float[] Evaluate( TerrainLayerPass pass, int upTo, Func<int, float> mask, float[] far, Vector3 place, Vector3 camera ) => pass.Expressions.Evaluate( ( register, channel ) => register switch
+	/// <summary>
+	/// A layer's colour as a whole, linear, by what each of its textures' channels come to (<paramref name="means"/>), under a colour laid
+	/// over the ground.
+	/// </summary>
+	public static Vector3 ColorOf( Layer layer, Vector3 over, Func<string, float[]> means )
+	{
+		var (pass, values) = (layer.Far.Pass, layer.Far.Values);
+		var found = pass.Textures.ToDictionary( t => t.Key, t => means( t.Value ) );
+		var v = Evaluate( pass, values.Max(), _ => 1, FarLook, over, Places[0], Places[0] + Above * 8, ( register, _, _, _, channel ) => found.GetValueOrDefault( register )?[channel] ?? 0 );
+		float Share( int value ) => float.IsFinite( v[value] ) ? Math.Clamp( v[value], 0, 1 ) : 0;
+		return new Vector3( Share( values[0] ), Share( values[1] ), Share( values[2] ) );
+	}
+
+	static float[] Evaluate( TerrainLayerPass pass, int upTo, Func<int, float> mask, float[] far, Vector3 place, Vector3 camera ) =>
+		Evaluate( pass, upTo, mask, far, new Vector3( 0.5f, 0.5f, 0.5f ), place, camera, ( register, u, v, _, channel ) => Noise( pass.Textures.GetValueOrDefault( register ) ?? "", u, v, channel ) );
+
+	static float[] Evaluate( TerrainLayerPass pass, int upTo, Func<int, float> mask, float[] far, Vector3 over, Vector3 place, Vector3 camera, Func<int, float, float, float, int, float> texture ) => pass.Expressions.Evaluate( ( register, channel ) => register switch
 	{
 		TerrainLayerPass.MaskRegister => mask( channel ),
 		TerrainLayerPass.FarRegister => far[channel],
-		TerrainLayerPass.TintRegister => 0.5f,
+		TerrainLayerPass.TintRegister => Component( over, channel ),
 		TerrainLayerPass.WorldRegister => Component( place, channel ),
 		TerrainLayerPass.SlopeRegister => channel == 0 ? 0.35f : -0.2f,
 		Sm4Expressions.CameraRegister => Component( camera, channel ),
 		_ => 0,
-	}, ( register, u, v, _, channel ) => Noise( pass.Textures.GetValueOrDefault( register ) ?? "", u, v, channel ), upTo );
+	}, texture, upTo );
 
 	static float Component( Vector3 v, int channel ) => channel == 0 ? v.x : channel == 1 ? v.y : v.z;
 
