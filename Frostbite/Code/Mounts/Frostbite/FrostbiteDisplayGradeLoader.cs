@@ -20,8 +20,8 @@ sealed class FrostbiteDisplayGradeLoader( string levelName ) : ResourceLoader<Fr
 		if ( db is null ) return null;
 		try
 		{
-			if ( !FrostbiteSkyLoader.Known.TryGetValue( (Host.Ident, levelName), out var environment ) )
-				FrostbiteSkyLoader.Known[(Host.Ident, levelName)] = environment = LevelReader.Read( db, levelName ).Environment;
+			if ( !FrostbiteSkyLoader.Known.TryGetValue( (Host.Ident, levelName, null), out var environment ) )
+				FrostbiteSkyLoader.Known[(Host.Ident, levelName, null)] = environment = LevelReader.Read( db, levelName ).Environment;
 			if ( environment is null ) return null;
 			return Build( DisplayGrade.Bake( db, environment ), Path );
 		}

@@ -137,7 +137,7 @@ public sealed partial class LevelReader
 	/// Reads a level for one of its game modes: the one asked for where the level has it, else the game's preferred mode,
 	/// else the first the level has.
 	/// </summary>
-	public static LevelReader Read( AssetDatabase db, string levelName, string gameMode = null )
+	public static LevelReader Read( AssetDatabase db, string levelName, string gameMode = null, string timeOfDay = null )
 	{
 		var reader = new LevelReader( db ) { _campaign = GameConventions.Under( levelName, db.Conventions.CampaignLevelRoots ) };
 		var level = db.GetPartition( levelName );
@@ -148,7 +148,8 @@ public sealed partial class LevelReader
 		var preferred = db.Conventions.PreferredGameModes.Select( c => modes.FirstOrDefault( m => m.Equals( c, StringComparison.OrdinalIgnoreCase ) ) )
 			.FirstOrDefault( m => m is not null ) ?? modes.FirstOrDefault();
 		reader._gameMode = modes.FirstOrDefault( m => m.Equals( gameMode, StringComparison.OrdinalIgnoreCase ) ) ?? preferred;
-		reader.ReadOptions( levelName );
+		reader.AvailableTimes = TimesOfDay( db, levelName );
+		reader.ReadOptions( levelName, timeOfDay );
 		reader.ReadWorld( level, level.Root, Matrix.Identity );
 		reader.ReadWeather();
 		reader.ReadGameModeLayers( levelName );
@@ -222,7 +223,7 @@ public sealed partial class LevelReader
 			case "SubWorldReferenceObjectData":
 				// PC sub levels only; a campaign level's stream in by the story, so they're all read.
 				if ( !Included( o ) ) { _leftOut.Add( o["BundleName"] as string ?? "" ); Count( $"sub world not in {string.Join( ", ", _options.Values.Where( v => v.Length > 0 ) )}: {o["BundleName"]}" ); return; }
-				if ( o["BundleName"] is string skipped && _db.Conventions.SkippedSubWorldEndings.Any( e => skipped.EndsWith( e, StringComparison.OrdinalIgnoreCase ) ) )
+				if ( o["BundleName"] is string skipped && SkippedSubWorld( skipped ) )
 				{ _leftOut.Add( skipped ); Count( $"sub world skipped: {skipped}" ); return; }
 				if ( !o.Get( "AutoLoad", false ) && o.Get( "IsWin32SubLevel", true ) && !o.Get( "Excluded", false ) && WeatherRank( o["BundleName"] as string ) is >= 0 and var rank )
 				{ _weathers.Add( (rank, o, partition, parent) ); return; }
@@ -364,7 +365,12 @@ public sealed partial class LevelReader
 	// The option the level is read for under each of its categories, its game mode's among them.
 	readonly Dictionary<string, string> _options = new( StringComparer.OrdinalIgnoreCase );
 
-	void ReadOptions( string levelName )
+	const string TimeOfDayCategory = "TOD";
+
+	/// <summary>Every time of day the level's description lists, in its order.</summary>
+	public static IReadOnlyList<string> TimesOfDay( AssetDatabase db, string levelName ) => OptionsOf( db, levelName, TimeOfDayCategory );
+
+	void ReadOptions( string levelName, string timeOfDay = null )
 	{
 		if ( _gameMode is not null ) _options[GameModeCategory] = _gameMode;
 		foreach ( var (category, wanted) in _db.Conventions.LevelOptions )
@@ -372,6 +378,17 @@ public sealed partial class LevelReader
 			var options = OptionsOf( _db, levelName, category );
 			_options[category] = wanted.Length == 0 || options.Contains( wanted, StringComparer.OrdinalIgnoreCase ) ? wanted : options.FirstOrDefault() ?? wanted;
 		}
+		if ( timeOfDay is not null && AvailableTimes.FirstOrDefault( t => t.Equals( timeOfDay, StringComparison.OrdinalIgnoreCase ) ) is { } chosen )
+			_options[TimeOfDayCategory] = chosen;
+	}
+
+	static readonly string[] DaySubWorldEndings = { "/day", "_day" };
+
+	bool SkippedSubWorld( string bundle )
+	{
+		var endings = string.Equals( TimeOfDay, "Night", StringComparison.OrdinalIgnoreCase ) && _db.Conventions.SkippedSubWorldEndings.Length > 0
+			? DaySubWorldEndings : _db.Conventions.SkippedSubWorldEndings;
+		return endings.Any( e => bundle.EndsWith( e, StringComparison.OrdinalIgnoreCase ) );
 	}
 
 	// The mode the level is read for; its own layers, and only the sub worlds it includes, are read.
@@ -380,8 +397,14 @@ public sealed partial class LevelReader
 	/// <summary>The game mode the level was read for, null where it has none.</summary>
 	public string GameMode => _gameMode;
 
+	/// <summary>The time of day the level was read for, null where it has none.</summary>
+	public string TimeOfDay => _options.GetValueOrDefault( TimeOfDayCategory );
+
 	/// <summary>Every game mode the level's description lists, in its order.</summary>
 	public IReadOnlyList<string> AvailableGameModes { get; private set; } = Array.Empty<string>();
+
+	/// <summary>Every time of day the level's description lists, in its order.</summary>
+	public IReadOnlyList<string> AvailableTimes { get; private set; } = Array.Empty<string>();
 
 	// A spawn stands away from the level with fewer of its meshes than this within ParkedRadius metres, or more than
 	// that far below all but the lowest few of them: a pile of a mode's props parked with it (its objectives, say) is

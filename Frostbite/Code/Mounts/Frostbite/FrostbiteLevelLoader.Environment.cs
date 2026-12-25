@@ -31,8 +31,8 @@ sealed partial class FrostbiteLevelLoader
 
 		if ( environment.PanoramicTexture is not null )
 		{
-			FrostbiteSkyLoader.Known[(Host.Ident, levelName)] = environment;
-			if ( Material.Load( $"mount://{Host.Ident}/{FrostbiteSkyLoader.NameOf( levelName )}.vmat" ) is { } skyMaterial )
+			FrostbiteSkyLoader.Known[(Host.Ident, levelName, timeOfDay)] = environment;
+			if ( Material.Load( $"mount://{Host.Ident}/{FrostbiteSkyLoader.NameOf( levelName, timeOfDay )}.vmat" ) is { } skyMaterial )
 			{
 				// The engine's image based light and the lightmapper take the sky's cube, which a panorama doesn't have.
 				skyMaterial.Set( "g_tSkyTexture", SkyCube( environment, skyLight ) );
@@ -102,7 +102,7 @@ sealed partial class FrostbiteLevelLoader
 
 			if ( environment.ColorGradingTexture is not null )
 			{
-				FrostbiteSkyLoader.Known[(Host.Ident, levelName)] = environment;
+				FrostbiteSkyLoader.Known[(Host.Ident, levelName, null)] = environment;
 				if ( Texture.Load( $"mount://{Host.Ident}/{FrostbiteColorGradeLoader.NameOf( levelName )}.vtex" ) is { IsValid: true } lut )
 				{
 					var lookup = go.AddComponent<ColorGrading>();
@@ -132,7 +132,7 @@ sealed partial class FrostbiteLevelLoader
 	Material DisplayGradeOf( LevelEnvironment environment )
 	{
 		if ( !environment.MapsLightToDisplay ) return null;
-		FrostbiteSkyLoader.Known[(Host.Ident, levelName)] = environment;
+		FrostbiteSkyLoader.Known[(Host.Ident, levelName, null)] = environment;
 		return Material.Load( $"mount://{Host.Ident}/{FrostbiteDisplayGradeLoader.NameOf( levelName )}.vmat" ) is { IsValid: true } material ? material : null;
 	}
 
