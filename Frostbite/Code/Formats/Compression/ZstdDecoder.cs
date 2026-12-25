@@ -1,4 +1,6 @@
 using System;
+using System.Buffers.Binary;
+using System.Numerics;
 
 namespace Frostbite.Compression;
 
@@ -289,9 +291,16 @@ public sealed class ZstdDecoder
 			int mlCode = ml.Symbol[mlState];
 			int llCode = ll.Symbol[llState];
 
-			int offsetValue = (int)((1u << ofCode) + br.ReadBits( ofCode ));
-			int matchLength = MlBase[mlCode] + (int)br.ReadBits( MlBits[mlCode] );
-			int literalLength = LlBase[llCode] + (int)br.ReadBits( LlBits[llCode] );
+			// An offset has 31 bits at most, and a length 16: two fit in what's loaded at a time.
+			ulong bits = br.Load();
+			int ofBits = ofCode, mlBits = MlBits[mlCode], llBits = LlBits[llCode];
+			int offsetValue = (int)((1u << ofBits) + Top( bits, ofBits ));
+			int matchLength = MlBase[mlCode] + (int)Top( bits << ofBits, mlBits );
+			br.Consume( ofBits + mlBits );
+			bits = br.Load();
+			int literalLength = LlBase[llCode] + (int)Top( bits, llBits );
+			br.Consume( llBits );
+			bits <<= llBits;
 
 			int offset;
 			if ( offsetValue > 3 )
@@ -327,9 +336,14 @@ public sealed class ZstdDecoder
 
 			if ( i != nbSeq - 1 )
 			{
-				llState = ll.NewState[llState] + (int)br.ReadBits( ll.NbBits[llState] );
-				mlState = ml.NewState[mlState] + (int)br.ReadBits( ml.NbBits[mlState] );
-				ofState = of.NewState[ofState] + (int)br.ReadBits( of.NbBits[ofState] );
+				// The three have 26 bits at most between them.
+				int llNext = ll.NbBits[llState], mlNext = ml.NbBits[mlState], ofNext = of.NbBits[ofState];
+				llState = ll.NewState[llState] + (int)Top( bits, llNext );
+				bits <<= llNext;
+				mlState = ml.NewState[mlState] + (int)Top( bits, mlNext );
+				bits <<= mlNext;
+				ofState = of.NewState[ofState] + (int)Top( bits, ofNext );
+				br.Consume( llNext + mlNext + ofNext );
 			}
 
 			CopyLiterals( litPos, literalLength );
@@ -339,26 +353,27 @@ public sealed class ZstdDecoder
 			int from = _outPos - offset;
 			if ( from < 0 ) throw new InvalidOperationException( "zstd match offset out of range" );
 
-			if ( offset >= matchLength )
+			// One longer than its offset repeats what it has just written: each copy is of all there is so far.
+			for ( int left = matchLength; left > 0; )
 			{
-				Buffer.BlockCopy( _out, from, _out, _outPos, matchLength );
-				_outPos += matchLength;
-			}
-			else
-			{
-				for ( int k = 0; k < matchLength; k++ )
-					_out[_outPos++] = _out[from + k];
+				int run = Math.Min( _outPos - from, left );
+				_out.AsSpan( from, run ).CopyTo( _out.AsSpan( _outPos ) );
+				_outPos += run;
+				left -= run;
 			}
 		}
 
 		CopyLiterals( litPos, _literalsLen - litPos );
 	}
 
+	// The first bits of what's loaded.
+	static uint Top( ulong bits, int count ) => (uint)(bits >> 1 >> (63 - count));
+
 	void CopyLiterals( int from, int count )
 	{
 		if ( count <= 0 ) return;
 		EnsureOut( count );
-		Buffer.BlockCopy( _literals, from, _out, _outPos, count );
+		_literals.AsSpan( from, count ).CopyTo( _out.AsSpan( _outPos ) );
 		_outPos += count;
 	}
 
@@ -386,14 +401,9 @@ public sealed class ZstdDecoder
 		}
 	}
 
-	internal static uint ReadU32( byte[] b, int p ) => (uint)(b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24));
+	internal static uint ReadU32( byte[] b, int p ) => BinaryPrimitives.ReadUInt32LittleEndian( b.AsSpan( p ) );
 
-	internal static int HighBit( uint v )
-	{
-		int r = 0;
-		while ( (v >>= 1) != 0 ) r++;
-		return r;
-	}
+	internal static int HighBit( uint v ) => BitOperations.Log2( v );
 }
 
 internal struct BackwardBitReader
@@ -414,33 +424,27 @@ internal struct BackwardBitReader
 
 	public long BitsRemaining => _bitsRemaining;
 
-	public uint Peek( int n )
-	{
-		if ( n == 0 ) return 0;
-		long lo = _bitsRemaining - n;
-		if ( lo >= 0 )
-			return (uint)(Extract( lo ) & ((1UL << n) - 1));
+	/// <summary>How many bits are there to use of those loaded at a time.</summary>
+	public const int Loaded = 57;
 
+	/// <summary>The next bits, the first of them on top; clear past the last.</summary>
+	public ulong Load()
+	{
 		if ( _bitsRemaining <= 0 ) return 0;
-		ulong v = Extract( 0 ) & ((1UL << (int)_bitsRemaining) - 1);
-		return (uint)(v << (int)(-lo));
-	}
-
-	ulong Extract( long bitPos )
-	{
-		int byteIndex = _start + (int)(bitPos >> 3);
-		int shift = (int)(bitPos & 7);
+		// They lie in the 8 bytes up to the one that holds the first.
+		int end = _start + (int)((_bitsRemaining + 7) >> 3);
+		int unused = (int)(-_bitsRemaining & 7);
+		if ( _bitsRemaining >= 64 ) return BinaryPrimitives.ReadUInt64LittleEndian( _buf.AsSpan( end - 8 ) ) << unused;
 		ulong v = 0;
-		int avail = Math.Min( 8, _buf.Length - byteIndex );
-		for ( int i = 0; i < avail; i++ ) v |= (ulong)_buf[byteIndex + i] << (8 * i);
-		return v >> shift;
+		for ( int i = _start; i < end; i++ ) v = v >> 8 | (ulong)_buf[i] << 56;
+		return v << unused;
 	}
 
 	public void Consume( int n ) => _bitsRemaining -= n;
 
 	public uint ReadBits( int n )
 	{
-		uint v = Peek( n );
+		uint v = (uint)(Load() >> 1 >> (63 - n));
 		_bitsRemaining -= n;
 		return v;
 	}
@@ -582,8 +586,8 @@ internal sealed class FseTable
 internal sealed class HuffmanTable
 {
 	int _maxBits;
-	byte[] _symbol;
-	byte[] _nbBits;
+	// By the next bits of a stream: the symbol they start with, and above it how many bits that takes.
+	ushort[] _codes;
 
 	public int ReadTable( byte[] src, int ip, int end )
 	{
@@ -651,8 +655,7 @@ internal sealed class HuffmanTable
 
 		_maxBits = maxBits;
 		int size = 1 << maxBits;
-		_symbol = new byte[size];
-		_nbBits = new byte[size];
+		_codes = new ushort[size];
 
 		var rankCount = new int[maxBits + 2];
 		for ( int i = 0; i < numWeights; i++ ) rankCount[weights[i]]++;
@@ -670,13 +673,8 @@ internal sealed class HuffmanTable
 			int w = weights[s];
 			if ( w == 0 ) continue;
 			int len = 1 << (w - 1);
-			byte nb = (byte)(maxBits + 1 - w);
-			int start = rankStart[w];
-			for ( int i = start; i < start + len; i++ )
-			{
-				_symbol[i] = (byte)s;
-				_nbBits[i] = nb;
-			}
+			int nb = maxBits + 1 - w;
+			_codes.AsSpan( rankStart[w], len ).Fill( (ushort)(s | nb << 8) );
 			rankStart[w] += len;
 		}
 
@@ -686,11 +684,21 @@ internal sealed class HuffmanTable
 	public void DecodeStream( byte[] src, int start, int end, byte[] dst, int dstOffset, int count )
 	{
 		var br = new BackwardBitReader( src, start, end );
-		for ( int i = 0; i < count; i++ )
+		var to = dst.AsSpan( dstOffset, count );
+		var codes = _codes;
+		int shift = 64 - _maxBits, atOnce = BackwardBitReader.Loaded / _maxBits;
+		for ( int i = 0; i < to.Length; )
 		{
-			int idx = (int)br.Peek( _maxBits );
-			dst[dstOffset + i] = _symbol[idx];
-			br.Consume( _nbBits[idx] );
+			ulong bits = br.Load();
+			int used = 0;
+			for ( int last = Math.Min( i + atOnce, to.Length ); i < last; i++ )
+			{
+				int code = codes[(int)(bits >> shift)];
+				to[i] = (byte)code;
+				bits <<= code >> 8;
+				used += code >> 8;
+			}
+			br.Consume( used );
 		}
 	}
 }
