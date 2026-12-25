@@ -24,6 +24,7 @@ sealed class TerrainTree
 		public float X, Z, Size;
 		public int Depth;
 		public bool Holes; // samples of 0 are holes
+		public bool Disabled; // quadrant is left out of the terrain
 		public Tile[] Children = Array.Empty<Tile>();
 
 		// Where its heights are: in the chunk, or in the tree without one. -1 if nowhere.
@@ -171,7 +172,7 @@ sealed class TerrainTree
 		// Its box: the least x, y and z, then the greatest.
 		var tile = new Tile { Depth = depth, X = Float( _at ), Z = Float( _at + 8 ), Size = Float( _at + 12 ) - Float( _at ) };
 		_at += 24;
-		if ( NextFlag() ) return tile; // disabled
+		if ( NextFlag() ) { tile.Disabled = true; return tile; } // disabled
 
 		bool pruned = NextFlag(), hasData = NextFlag();
 		tile.Holes = NextFlag();

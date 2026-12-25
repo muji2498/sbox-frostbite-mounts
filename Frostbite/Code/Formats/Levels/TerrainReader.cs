@@ -29,8 +29,8 @@ public static class TerrainReader
 			for ( int q = 0; q < TerrainTree.Quadrants.Length; q++ )
 			{
 				var child = tile.Children.Length > 0 ? tile.Children[q] : null;
-				if ( tile.HasHeights && child is not { HasHeights: true } ) patches.Add( Quadrant( tree, tile, q ) );
-				if ( child is not null ) Add( child );
+				if ( tile.HasHeights && child is not { HasHeights: true } and not { Disabled: true } ) patches.Add( Quadrant( tree, tile, q ) );
+				if ( child is not null && !child.Disabled ) Add( child );
 			}
 		}
 		Add( tree.Root );
