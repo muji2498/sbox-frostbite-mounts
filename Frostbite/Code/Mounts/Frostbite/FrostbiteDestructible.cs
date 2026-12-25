@@ -148,12 +148,23 @@ public sealed class FrostbiteDestructible : Component, Component.IDamageable
 	static void RequestDamage( string key, int piece, Vector3 at, float amount )
 	{
 		if ( Find( key ) is not { } prop || !prop.Ready() || prop.MountOf is null ) return;
-		if ( piece < 0 )
+		prop.ReadingOnce( () =>
 		{
-			prop.Split();
-			piece = prop.Nearest( at );
-		}
-		prop.Hurt( piece, amount );
+			if ( piece < 0 )
+			{
+				prop.Split();
+				piece = prop.Nearest( at );
+			}
+			prop.Hurt( piece, amount );
+		} );
+	}
+
+	// All that a prop breaks into is made of the one mesh.
+	void ReadingOnce( Action act )
+	{
+		FrostbiteModelLoader.Keep( Mount, Mesh );
+		try { act(); }
+		finally { FrostbiteModelLoader.Keep( Mount, null ); }
 	}
 
 	// Leaves what's left of it once all of it is destroyed.
@@ -232,7 +243,9 @@ public sealed class FrostbiteDestructible : Component, Component.IDamageable
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastState( string key, int piece, int state ) => Find( key )?.Enter( piece, state, true );
+	static void BroadcastState( string key, int piece, int state ) => Find( key )?.Break( piece, state );
+
+	void Break( int piece, int state ) => ReadingOnce( () => Enter( piece, state, true ) );
 
 	void Enter( int piece, int state, bool effects )
 	{

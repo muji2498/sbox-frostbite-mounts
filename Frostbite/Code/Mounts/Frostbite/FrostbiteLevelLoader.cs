@@ -173,6 +173,8 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			int played = group.Select( x => x.Mesh.Animation ).FirstOrDefault( a => a >= 0 && a < level.Animations.Count && level.Animations[a].Set is not null, -1 );
 			if ( played >= 0 )
 				FrostbiteModelLoader.PieceSets[(Host.Ident, group.Key)] = level.Animations[played].Set;
+			// Placing it can take more models of it.
+			FrostbiteModelLoader.Keep( Host.Ident, group.Key );
 			var model = Model.Load( $"mount://{Host.Ident}/{group.Key}.vmdl" );
 			LoadProfile.Add( "Model.Load", t );
 			if ( model is null || model.IsError )
@@ -280,6 +282,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			}
 			LoadProfile.Add( "game objects", t );
 		}
+		FrostbiteModelLoader.Keep( Host.Ident, null );
 		Log.Info( $"{Host.Title} {levelName} meshes: {LoadProfile.Take()}" );
 		if ( playArea.Known ) Log.Info( $"{Host.Title} {levelName}: {unplayed} meshes outside the play area ({playArea.Count} combat areas) left without colliders" );
 
