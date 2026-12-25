@@ -86,7 +86,8 @@ sealed partial class FrostbiteMaterials
 		var db = host.Database;
 		if ( !db.Res.TryGetValue( name, out var res ) ) return null;
 		var header = db.ReadTexture( res );
-		var stats = TextureDecoder.Stats( header, db.GetChunkData( header.ChunkId ) );
+		var (small, texels) = db.ReadTexels( header, TextureDecoder.StatsMip( header ) );
+		var stats = TextureDecoder.Stats( small, texels );
 		return stats is { } s ? new SurfaceTexture( s.Mean, s.Deviation, header.IsSrgb ) : null;
 	} );
 }

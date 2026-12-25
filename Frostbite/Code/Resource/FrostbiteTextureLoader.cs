@@ -30,8 +30,8 @@ sealed class FrostbiteTextureLoader( string name ) : ResourceLoader<FrostbiteGam
 		try
 		{
 			long t = System.Diagnostics.Stopwatch.GetTimestamp();
-			var header = db.ReadTexture( res );
-			var data = db.GetChunkData( header.ChunkId );
+			var whole = db.ReadTexture( res );
+			var (header, data) = db.ReadTexels( whole, db.DrawnMip( AssetName, whole ) );
 			if ( data is null ) Log.Warning( $"{Host.Title}: texture {AssetName}'s pixels (chunk {header.ChunkId}) weren't found" );
 			LoadProfile.Add( "texture read", t ); t = System.Diagnostics.Stopwatch.GetTimestamp();
 			Masks[(Host.Ident, AssetName)] = TextureStats.LooksLikeMask( header, data );

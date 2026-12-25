@@ -48,6 +48,8 @@ public sealed class BundleChunkEntry
 	public uint LogicalOffset;
 	public uint LogicalSize;
 	public long OriginalSize;
+	// Where among its stored bytes the blocks holding its end, from LogicalOffset on, start and stop; 0 for neither where that isn't told.
+	public int RangeStart, RangeEnd;
 }
 
 public sealed class BundleData
@@ -66,6 +68,12 @@ public interface IFrostbiteFileSystem : IDisposable
 	void Initialize( Action<string> log );
 	IEnumerable<BundleData> EnumerateBundles( Action<string> log );
 	byte[] GetData( in DataRef data, int expectedSize = -1 );
+
+	/// <summary>
+	/// Data from some way into it on, without decoding what comes before; and how many of its stored bytes hold nothing
+	/// asked for, with how much that is decoded, where it's in one place.
+	/// </summary>
+	byte[] GetDataFrom( in DataRef data, long from, out int storedBefore, out long decodedBefore );
 	string Describe();
 
 	/// <summary>Tells one state of the game's files from another without reading them through: what's kept of them is kept under it.</summary>
@@ -224,6 +232,19 @@ public abstract partial class CasFileSystemBase : IFrostbiteFileSystem
 
 		var bytes = ReadCas( data.Sha1 );
 		return bytes is null ? null : CasBlocks.Decode( bytes, 0, bytes.Length, expectedSize );
+	}
+
+	public byte[] GetDataFrom( in DataRef data, long from, out int storedBefore, out long decodedBefore )
+	{
+		(storedBefore, decodedBefore) = (0, 0);
+		if ( data.InPatchedBundle )
+			return from < data.Size ? PatchedBundles[data.Bundle].Read( data.Offset + from, (int)(data.Size - from) ) : Array.Empty<byte>();
+		if ( Placed( data ) is { IsRaw: true } placed )
+		{
+			var raw = ReadRaw( placed.File, placed.Offset, placed.Size );
+			return CasBlocks.DecodeFrom( raw, from, out storedBefore, out decodedBefore );
+		}
+		return GetData( data ) is { } whole ? whole[(int)Math.Min( from, whole.Length )..] : null;
 	}
 
 	byte[] Patched( Sha1 baseSha1, Sha1 deltaSha1 )

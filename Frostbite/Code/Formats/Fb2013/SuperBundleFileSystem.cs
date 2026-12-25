@@ -188,6 +188,8 @@ public sealed class SuperBundleFileSystem : CasFileSystemBase
 					Data = Ref( e ),
 					LogicalOffset = (uint)e.Get<int>( "logicalOffset" ),
 					LogicalSize = (uint)e.Get<int>( "logicalSize" ),
+					RangeStart = e.Get<int>( "rangeStart" ),
+					RangeEnd = e.Get<int>( "rangeEnd" ),
 				} );
 			}
 

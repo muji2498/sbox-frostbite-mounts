@@ -9,8 +9,8 @@ namespace Frostbite;
 
 public sealed partial class AssetDatabase
 {
-	// Chunks (by id) and resources (by their info) decoded ahead of their reader, each taken once: a reader that gets
-	// there first decodes it itself.
+	// Chunks (by id), parts of them, and resources (by their info) decoded ahead of their reader, each taken once: a
+	// reader that gets there first decodes it itself.
 	readonly ConcurrentDictionary<object, Lazy<byte[]>> _ahead = new();
 	long _aheadBytes, _aheadTaken, _aheadDecoded;
 
@@ -74,6 +74,7 @@ public sealed partial class AssetDatabase
 	byte[] Decode( object key ) => key switch
 	{
 		Guid id => Chunks.TryGetValue( id, out var info ) ? FileSystem.GetData( info.Data ) : null,
+		ChunkPart part => Decode( part ),
 		ResAssetInfo res => ReadRes( res ),
 		_ => null,
 	};
@@ -93,7 +94,7 @@ public sealed partial class AssetDatabase
 		var seen = new HashSet<object>();
 		var clock = System.Diagnostics.Stopwatch.StartNew();
 		long through = 0;
-		var order = keys.Where( k => k is ResAssetInfo || k is SectionAhead || k is Guid id && id != Guid.Empty && Chunks.ContainsKey( id ) ).Where( seen.Add ).GetEnumerator();
+		var order = keys.Where( k => k is ResAssetInfo or SectionAhead or ChunkPart || k is Guid id && id != Guid.Empty && Chunks.ContainsKey( id ) ).Where( seen.Add ).GetEnumerator();
 
 		// Each worker hands its place on to a fresh task every so often, rather than hold a pool thread the whole while.
 		void Work()
@@ -176,14 +177,15 @@ public sealed partial class AssetDatabase
 		}
 	}
 
-	/// <summary>What textures read as they load: each one's resource, then its texels. Lazy, as <see cref="ReadsOfMeshes"/> is.</summary>
+	/// <summary>What textures read as they load: each one's resource, then the texels that are drawn. Lazy, as <see cref="ReadsOfMeshes"/> is.</summary>
 	public IEnumerable<object> ReadsOfTextures( IEnumerable<string> names )
 	{
 		foreach ( var name in names )
 		{
 			if ( !Res.TryGetValue( name, out var texture ) || !IsTexture( texture ) ) continue;
 			yield return texture;
-			yield return ReadTexture( texture ).ChunkId;
+			var header = ReadTexture( texture );
+			yield return PartFrom( header, DrawnMip( name, header ) ) is { } part ? part : header.ChunkId;
 		}
 	}
 

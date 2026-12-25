@@ -72,6 +72,8 @@ reading them. What was found is kept in the cache the mount is given (the engine
   them, so an update of the game reads them afresh.
 - **Small reads** (`AssetDatabase.Kept.cs`) - while a `KeepReads` session is open, the ebx and resources up to 1 MB that are
   read are held, and saved together under the session's name: a level, or the mount's own start.
+- **Where a texture's drawn part starts** - mips above the size drawn are most of a texture's data. The first read of a
+  chunk finds which of its blocks the drawn part starts at, and later ones read from there (`AssetDatabase.Textures.cs`).
 - **How far a delta-patched bundle was walked** (`PatchedBundle.cs`) - where its entries' blocks are is only known by going
   through what's before them, so it goes as far as it's asked to, and goes on from there.
 

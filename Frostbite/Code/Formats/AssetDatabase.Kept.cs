@@ -12,7 +12,7 @@ namespace Frostbite;
 public sealed partial class AssetDatabase
 {
 	// Goes up when what's written changes.
-	const int KeptFormat = 0;
+	const int KeptFormat = 1;
 
 	// An asset bigger than this is read from the game's files each time: it's in one place there, and few are.
 	const int LargestKept = 1024 * 1024;
@@ -42,6 +42,15 @@ public sealed partial class AssetDatabase
 		return keepings[^1].Held.GetOrAdd( asset, new Lazy<byte[]>( read ) ).Value;
 	}
 
+	// Where in a chunk's stored bytes the part of it that's drawn starts, once decoding it has told: the rest needn't be read again.
+	void LearnEnd( ChunkAssetInfo chunk, int storedBefore, long decodedBefore )
+	{
+		if ( chunk.End?.Offset <= decodedBefore || storedBefore <= 0 || FileSystem.Placed( chunk.Data ) is not { IsRaw: true } whole || storedBefore >= whole.Size ) return;
+		chunk.End = new ChunkEnd( DataRef.Raw( whole.File, whole.Offset + storedBefore, whole.Size - storedBefore ), (uint)decodedBefore );
+		var keepings = _keepings;
+		if ( keepings.Length > 0 ) keepings[^1].Ends.TryAdd( chunk, 0 );
+	}
+
 	sealed class Keeping : IDisposable
 	{
 		readonly AssetDatabase _db;
@@ -49,6 +58,7 @@ public sealed partial class AssetDatabase
 		int _loaded;
 
 		public ConcurrentDictionary<object, Lazy<byte[]>> Held { get; } = new();
+		public ConcurrentDictionary<ChunkAssetInfo, byte> Ends { get; } = new();
 
 		public Keeping( AssetDatabase db, string name )
 		{
@@ -77,7 +87,14 @@ public sealed partial class AssetDatabase
 					object of = ebx ? _db.Ebx.GetValueOrDefault( asset ) : _db.Res.GetValueOrDefault( asset );
 					if ( of is not null ) Held[of] = new Lazy<byte[]>( held );
 				}
-				_loaded = Held.Count;
+				for ( int left = r.ReadInt32(); left > 0; left-- )
+				{
+					var id = new Guid( r.ReadBytes( 16 ) );
+					int before = r.ReadInt32();
+					uint offset = r.ReadUInt32();
+					if ( _db.Chunks.TryGetValue( id, out var chunk ) ) { _db.LearnEnd( chunk, before, offset ); Ends.TryAdd( chunk, 0 ); }
+				}
+				_loaded = Held.Count + Ends.Count;
 				_db.Log?.Invoke( $"Loaded {Held.Count} assets of {name} ({bytes >> 20} MB) from the cache in {watch.ElapsedMilliseconds} ms" );
 			}
 			catch ( Exception e )
@@ -92,7 +109,7 @@ public sealed partial class AssetDatabase
 			lock ( _db._keepingLock ) _db._keepings = _db._keepings.Where( k => k != this ).ToArray();
 			( _db.FileSystem as CasFileSystemBase )?.SaveWalks();
 			// Written here and now: whoever holds the reads may have no thread left to come back to once they're done.
-			if ( _db.SaveCache is not null && Held.Count != _loaded ) Save();
+			if ( _db.SaveCache is not null && Held.Count + Ends.Count != _loaded ) Save();
 		}
 
 		void Save()
@@ -109,6 +126,14 @@ public sealed partial class AssetDatabase
 					w.Write( asset is EbxAssetInfo ebx ? ebx.Name : ((ResAssetInfo)asset).Name );
 					w.Write( bytes.Length );
 					w.Write( bytes );
+				}
+				var ends = Ends.Keys.Where( c => c.End is not null ).ToList();
+				w.Write( ends.Count );
+				foreach ( var chunk in ends )
+				{
+					w.Write( chunk.Id.ToByteArray() );
+					w.Write( (int)(chunk.End.Data.Offset - _db.FileSystem.Placed( chunk.Data ).Offset) );
+					w.Write( chunk.End.Offset );
 				}
 
 				var data = new MemoryStream();

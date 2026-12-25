@@ -8,7 +8,7 @@ namespace Frostbite;
 public sealed partial class AssetDatabase
 {
 	// Goes up when what's written changes.
-	const int IndexFormat = 0;
+	const int IndexFormat = 1;
 
 	string _version;
 
@@ -39,6 +39,8 @@ public sealed partial class AssetDatabase
 			foreach ( var c in Chunks.Values )
 			{
 				w.Write( c.Id.ToByteArray() ); Write( w, c.Data ); w.Write( c.LogicalOffset ); w.Write( c.LogicalSize );
+				w.Write( c.End is not null );
+				if ( c.End is { } end ) { Write( w, end.Data ); w.Write( end.Offset ); }
 			}
 			FileSystem.Save( w, Ebx.Values.Select( e => e.Data ).Concat( Res.Values.Select( e => e.Data ) ).Concat( Chunks.Values.Select( c => c.Data ) ).ToList() );
 			SaveCache( IndexKey, data.ToArray() );
@@ -78,6 +80,7 @@ public sealed partial class AssetDatabase
 			for ( ; count > 0; count-- )
 			{
 				var c = new ChunkAssetInfo { Id = new Guid( r.ReadBytes( 16 ) ), Data = ReadRef( r ), LogicalOffset = r.ReadUInt32(), LogicalSize = r.ReadUInt32() };
+				if ( r.ReadBoolean() ) c.End = new ChunkEnd( ReadRef( r ), r.ReadUInt32() );
 				Chunks.Add( c.Id, c );
 			}
 			FileSystem.Load( r );

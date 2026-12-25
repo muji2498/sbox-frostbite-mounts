@@ -60,6 +60,44 @@ public sealed class TextureResource
 		_ => 0
 	};
 
+	/// <summary>The first mip no bigger than a square of a size: 0 where the whole texture is. A long strip, a line of text say, keeps its height.</summary>
+	public int MipWithin( int size )
+	{
+		int mip = 0;
+		while ( mip < MipCount - 1 && (long)(Width >> mip) * (Height >> mip) > (long)size * size ) mip++;
+		return mip;
+	}
+
+	/// <summary>Where a mip starts in the texture's data, which has the largest first.</summary>
+	public long OffsetOf( int mip )
+	{
+		long offset = 0;
+		for ( int i = 0; i < mip; i++ ) offset += (long)MipSize( Format, Math.Max( 1, Width >> i ), Math.Max( 1, Height >> i ) ) * Layers;
+		return offset;
+	}
+
+	/// <summary>The texture as it'd be if a mip of it were its largest.</summary>
+	public TextureResource From( int mip ) => new()
+	{
+		Type = Type,
+		PixelFormat = PixelFormat,
+		Format = Format,
+		IsSrgb = IsSrgb,
+		NormalInAlphaGreen = NormalInAlphaGreen,
+		Flags = Flags,
+		Width = (ushort)Math.Max( 1, Width >> mip ),
+		Height = (ushort)Math.Max( 1, Height >> mip ),
+		Depth = Depth,
+		SliceCount = SliceCount,
+		MipCount = (byte)(MipCount - mip),
+		FirstMip = FirstMip,
+		ChunkId = ChunkId,
+		MipSizes = MipSizes[Math.Min( mip, MipSizes.Length )..],
+		ChunkSize = ChunkSize,
+		AssetNameHash = AssetNameHash,
+		TextureGroup = TextureGroup,
+	};
+
 	public static int MipSize( TexFormat format, int width, int height )
 	{
 		int bs = BlockSize( format );

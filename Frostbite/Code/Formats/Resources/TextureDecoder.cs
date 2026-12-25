@@ -7,8 +7,11 @@ namespace Frostbite.Resources;
 /// </summary>
 public static class TextureDecoder
 {
+	// How wide a mip is read for what a texture is on average.
+	const int DecodedSize = 64, EndpointsSize = 128;
+
 	// The first mip no wider than size, as rgba rows with values as stored (no sRGB decode); null for formats it doesn't read.
-	public static (int Width, int Height, float[] Rgba)? Decode( TextureResource header, byte[] data, int size = 64 )
+	public static (int Width, int Height, float[] Rgba)? Decode( TextureResource header, byte[] data, int size = DecodedSize )
 	{
 		if ( data is null || header.Type is not (TextureType.TT_2d or TextureType.TT_2dArray) ) return null;
 		int mips = Math.Max( 1, (int)header.MipCount );
@@ -59,6 +62,14 @@ public static class TextureDecoder
 		return (w, h, rgba);
 	}
 
+	/// <summary>The first mip <see cref="Stats"/> reads.</summary>
+	public static int StatsMip( TextureResource header )
+	{
+		int mip = 0;
+		while ( mip < header.MipCount - 1 && Math.Max( 1, header.Width >> mip ) > (header.Format == TexFormat.BC7 ? EndpointsSize : DecodedSize) ) mip++;
+		return mip;
+	}
+
 	public static (float[] Mean, float[] Deviation)? Stats( TextureResource header, byte[] data )
 	{
 		if ( (header.Format == TexFormat.BC7 ? Endpoints( header, data ) : Decode( header, data )) is not { } image ) return null;
@@ -86,7 +97,7 @@ public static class TextureDecoder
 
 	// A BC7 mip no wider than size as the endpoints its blocks' colours run between, a row of six a block: enough for
 	// what a texture is on average, without which texel is where between them.
-	static (int Width, int Height, float[] Rgba)? Endpoints( TextureResource header, byte[] data, int size = 128 )
+	static (int Width, int Height, float[] Rgba)? Endpoints( TextureResource header, byte[] data, int size = EndpointsSize )
 	{
 		const int Block = 16, Each = 6;
 		if ( data is null || header.Type is not (TextureType.TT_2d or TextureType.TT_2dArray) ) return null;

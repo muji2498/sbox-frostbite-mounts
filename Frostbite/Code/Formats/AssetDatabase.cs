@@ -31,7 +31,12 @@ public sealed class ChunkAssetInfo
 	public DataRef Data;
 	public uint LogicalOffset;
 	public uint LogicalSize;
+	// Null where it isn't known.
+	public ChunkEnd End;
 }
+
+/// <summary>The end of a chunk, a texture's smaller mips say, as data of its own, and where in the whole chunk it starts.</summary>
+public sealed record ChunkEnd( DataRef Data, uint Offset );
 
 /// <summary>
 /// Index of every EBX, RES and chunk across all bundles in the game.
@@ -107,8 +112,8 @@ public sealed partial class AssetDatabase : IDisposable
 			// A bundle can carry just the end of a chunk while a whole copy is in a chunks superbundle: the whole copy wins.
 			foreach ( var c in bundle.Chunks )
 			{
-				if ( Chunks.TryGetValue( c.Id, out var existing ) && (existing.LogicalOffset == 0 || c.LogicalOffset != 0) ) continue;
-				Chunks[c.Id] = new ChunkAssetInfo { Id = c.Id, Data = c.Data, LogicalOffset = c.LogicalOffset, LogicalSize = c.LogicalSize };
+				if ( Chunks.TryGetValue( c.Id, out var chunk ) && (chunk.LogicalOffset == 0 || c.LogicalOffset != 0) ) NoteEnd( chunk, c );
+				else NoteEnd( Chunks[c.Id] = new ChunkAssetInfo { Id = c.Id, Data = c.Data, LogicalOffset = c.LogicalOffset, LogicalSize = c.LogicalSize }, c );
 			}
 		}
 
@@ -120,6 +125,15 @@ public sealed partial class AssetDatabase : IDisposable
 
 		Log?.Invoke( $"Indexed {Ebx.Count} ebx, {Res.Count} res, {Chunks.Count} chunks from {Bundles.Count} bundles in {watch.ElapsedMilliseconds} ms" );
 		SaveIndex();
+	}
+
+	// A bundle that loads just the end of a chunk says which of its stored bytes hold it, whoever has the whole.
+	void NoteEnd( ChunkAssetInfo chunk, BundleChunkEntry entry )
+	{
+		if ( chunk.End is not null || entry.RangeEnd <= entry.RangeStart || entry.RangeStart <= 0 || entry.LogicalOffset == 0 || entry.Data.IsPatched || entry.Data != chunk.Data ) return;
+		if ( FileSystem.Placed( entry.Data ) is not { IsRaw: true } whole || entry.RangeEnd > whole.Size ) return;
+		// Its blocks hold 64 KB each, and the range starts with the block the end starts in.
+		chunk.End = new ChunkEnd( DataRef.Raw( whole.File, whole.Offset + entry.RangeStart, entry.RangeEnd - entry.RangeStart ), entry.LogicalOffset & ~0xFFFFu );
 	}
 
 	// A cache that outlives this database, by key. Null: no cache.
