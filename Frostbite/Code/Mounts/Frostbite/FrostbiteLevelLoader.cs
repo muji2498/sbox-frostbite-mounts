@@ -63,6 +63,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		FrostbiteEffect.ClearCaches();
 
 		var timer = new Timings();
+		db.RunOnWorker( () => db.Formats.Materials.LoadShaders( db, levelName ) );
 		var level = LevelReader.Read( db, levelName, gameMode );
 		timer.Mark( "read" );
 		foreach ( var warning in level.Warnings )

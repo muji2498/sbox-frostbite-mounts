@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Frostbite.Dxbc;
@@ -14,6 +15,8 @@ public sealed class LevelShaderDatabases
 	readonly AssetDatabase _db;
 	readonly Dictionary<string, ShaderDatabase> _databases = new( StringComparer.OrdinalIgnoreCase );
 	readonly object _lock = new();
+	// Each is read once, and only whoever needs it waits for that.
+	readonly ConcurrentDictionary<string, Lazy<bool>> _reads = new( StringComparer.OrdinalIgnoreCase );
 
 	LevelShaderDatabases( AssetDatabase db ) => _db = db;
 
@@ -21,24 +24,23 @@ public sealed class LevelShaderDatabases
 
 	public bool LoadLevel( string level ) => Load( $"{level}/shaderdb" );
 
-	public bool Load( string resName )
+	public bool Load( string resName ) => _reads.GetOrAdd( resName, name => new Lazy<bool>( () => Read( name ) ) ).Value;
+
+	bool Read( string resName )
 	{
-		lock ( _lock )
+		if ( !_db.Res.TryGetValue( resName, out var res ) ) return false;
+		try
 		{
-			if ( _databases.TryGetValue( resName, out var known ) ) return known is not null;
-			ShaderDatabase database = null;
-			if ( _db.Res.TryGetValue( resName, out var res ) )
-			{
-				try
-				{
-					var watch = System.Diagnostics.Stopwatch.StartNew();
-					database = ShaderDatabase.Read( _db.GetResData( res ) );
-					_db.Log?.Invoke( $"Read {resName}: {database.Textures.Count} shader graphs, {database.Shared.Count} shared overlays ({watch.ElapsedMilliseconds} ms)" );
-				}
-				catch ( Exception e ) { _db.Log?.Invoke( $"Couldn't read {resName}: {e.Message}" ); }
-			}
-			_databases[resName] = database;
-			return database is not null;
+			var watch = System.Diagnostics.Stopwatch.StartNew();
+			var database = ShaderDatabase.Read( _db.GetResData( res ) );
+			_db.Log?.Invoke( $"Read {resName}: {database.Textures.Count} shader graphs, {database.Shared.Count} shared overlays ({watch.ElapsedMilliseconds} ms)" );
+			lock ( _lock ) _databases[resName] = database;
+			return true;
+		}
+		catch ( Exception e )
+		{
+			_db.Log?.Invoke( $"Couldn't read {resName}: {e.Message}" );
+			return false;
 		}
 	}
 
@@ -57,7 +59,7 @@ public sealed class LevelShaderDatabases
 		lock ( _lock )
 		{
 			foreach ( var database in _databases.Values )
-				if ( database is not null && database.Vectors.TryGetValue( hash, out var vectors ) && vectors.Count > 0 )
+				if ( database.Vectors.TryGetValue( hash, out var vectors ) && vectors.Count > 0 )
 				{
 					foreach ( var (name, value) in vectors ) result[name] = value;
 					break;
@@ -73,7 +75,7 @@ public sealed class LevelShaderDatabases
 		lock ( _lock )
 		{
 			foreach ( var database in _databases.Values )
-				if ( database is not null && database.Passes.TryGetValue( hash, out var pass ) ) return (hash, pass);
+				if ( database.Passes.TryGetValue( hash, out var pass ) ) return (hash, pass);
 		}
 		return null;
 	}
@@ -86,7 +88,7 @@ public sealed class LevelShaderDatabases
 		lock ( _lock )
 		{
 			foreach ( var database in _databases.Values )
-				if ( database is not null && database.Kinds.TryGetValue( hash, out var kinds ) ) return (graph, kinds);
+				if ( database.Kinds.TryGetValue( hash, out var kinds ) ) return (graph, kinds);
 		}
 		return (graph, null);
 	}
@@ -99,7 +101,7 @@ public sealed class LevelShaderDatabases
 		lock ( _lock )
 		{
 			foreach ( var database in _databases.Values )
-				if ( database is not null && database.Emissions.TryGetValue( hash, out var pass ) ) return (hash, pass);
+				if ( database.Emissions.TryGetValue( hash, out var pass ) ) return (hash, pass);
 		}
 		return null;
 	}
@@ -112,7 +114,7 @@ public sealed class LevelShaderDatabases
 		lock ( _lock )
 		{
 			foreach ( var database in _databases.Values )
-				if ( database is not null && (database.Decals.TryGetValue( hash, out var pass ) || database.Veils.TryGetValue( hash, out pass )) ) return (hash, pass);
+				if ( database.Decals.TryGetValue( hash, out var pass ) || database.Veils.TryGetValue( hash, out pass ) ) return (hash, pass);
 		}
 		return null;
 	}
@@ -124,8 +126,8 @@ public sealed class LevelShaderDatabases
 		lock ( _lock )
 		{
 			foreach ( var database in _databases.Values )
-				if ( database is not null && (database.Passes.TryGetValue( hash, out var pass ) || database.Decals.TryGetValue( hash, out pass )
-					|| database.Veils.TryGetValue( hash, out pass ) || database.Grounds.TryGetValue( hash, out pass )) ) return pass;
+				if ( database.Passes.TryGetValue( hash, out var pass ) || database.Decals.TryGetValue( hash, out pass )
+					|| database.Veils.TryGetValue( hash, out pass ) || database.Grounds.TryGetValue( hash, out pass ) ) return pass;
 		}
 		return null;
 	}
@@ -138,7 +140,6 @@ public sealed class LevelShaderDatabases
 		{
 			foreach ( var database in _databases.Values )
 			{
-				if ( database is null ) continue;
 				if ( !database.Passes.TryGetValue( hash, out var pass ) && !database.Veils.TryGetValue( hash, out pass ) ) continue;
 				var water = pass.ReadBy( Fb2013GBuffer.ReadWater );
 				// What it adds to its colour is what it mirrors.
@@ -158,7 +159,7 @@ public sealed class LevelShaderDatabases
 		lock ( _lock )
 		{
 			foreach ( var database in _databases.Values )
-				if ( database is not null && (near ? database.Passes : database.Grounds).TryGetValue( hash, out var pass ) ) return pass;
+				if ( (near ? database.Passes : database.Grounds).TryGetValue( hash, out var pass ) ) return pass;
 		}
 		return null;
 	}
@@ -174,9 +175,11 @@ public sealed class LevelShaderDatabases
 		return null;
 	}
 
+	public bool LoadLevelOf( string meshName ) => LevelOf( meshName ) is { } level && LoadLevel( level );
+
 	internal string GraphName( string meshName, int materialId, uint variation = 0 )
 	{
-		if ( LevelOf( meshName ) is { } level ) LoadLevel( level );
+		LoadLevelOf( meshName );
 
 		var material = MeshVariationIndex.DrawnMaterial( _db, meshName, materialId, variation );
 		if ( material?["Shader"] is not EbxObject shader || shader["Shader"] is not EbxPointer { External: { } external } ) return null;
@@ -193,7 +196,7 @@ public sealed class LevelShaderDatabases
 		{
 			foreach ( var database in _databases.Values )
 			{
-				if ( database is null || !database.Textures.TryGetValue( hash, out var textures ) ) continue;
+				if ( !database.Textures.TryGetValue( hash, out var textures ) ) continue;
 				foreach ( var texture in textures )
 					if ( (withShared || !database.Shared.Contains( texture )) && !result.Contains( texture ) && _db.Res.ContainsKey( texture ) ) result.Add( texture );
 				if ( result.Count > 0 ) break;

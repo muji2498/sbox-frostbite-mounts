@@ -77,6 +77,9 @@ public interface IMaterialSource
 	// Opens what a level's meshes are drawn with, before any of them load.
 	void LoadShaders( AssetDatabase db, string level ) { }
 
+	// Opens what a mesh is drawn with where that's in another level's shaders.
+	void LoadShadersOf( AssetDatabase db, string meshName ) { }
+
 	// The resources Open reads for a mesh, so that they can be read ahead.
 	IEnumerable<ResAssetInfo> Reads( AssetDatabase db, string meshName ) => Array.Empty<ResAssetInfo>();
 
