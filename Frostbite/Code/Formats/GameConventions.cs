@@ -64,6 +64,10 @@ public sealed record GameConventions
 	// Meshes whose colour map is their material's ColorMask, their Diffuse being a camo mask.
 	public string[] ColorMaskRoots { get; init; } = Array.Empty<string>();
 
+	// The bundles whose shaders draw what comes with no level (characters, what they wear and hold). A game that has any
+	// has its meshes' textures and shaders looked for by the bundle each is in: a level's, or one of its own.
+	public string[] SharedShaderBundles { get; init; } = Array.Empty<string>();
+
 	public ShaderWords ShaderWords { get; init; } = ShaderWords.Default;
 
 	// Meshes whose shader graphs aren't read for glass, cut-out and shadow sections.
@@ -76,11 +80,17 @@ public sealed record GameConventions
 	// Whether a mesh whose materials name no shader is left out: the game only casts shadows with it.
 	public bool SkipShaderlessMeshes { get; init; }
 
+	// The shader parameters that name a material's colour map, first to last; one whose name ends in the first is next best.
+	public string[] ColorMapParameters { get; init; } = { "Diffuse", "DiffuseAlpha", "TextureDiffuse", "DiffuseMap" };
+
 	// A placed mesh's packed specular map: the texture suffix and shader parameter that name it, and the channel holding its
 	// smoothness (0 red, 1 green, 2 blue). No suffix leaves placed meshes at one roughness.
 	public string SmoothnessMapSuffix { get; init; }
 	public string SmoothnessMapParameter { get; init; }
 	public int SmoothnessChannel { get; init; }
+
+	// Whether that map holds occlusion in red and metalness in blue as well.
+	public bool SmoothnessMapHoldsSurface { get; init; }
 
 	// How much a texture suffix says it's a section's own map, over the shared table, when picking by name.
 	public IReadOnlyDictionary<string, int> SuffixScores { get; init; } = new Dictionary<string, int>();
@@ -118,6 +128,15 @@ public sealed record GameConventions
 
 	// Particles spawned on a super sphere's shell, moving out along it when nothing else sets their direction.
 	public bool SuperSphereSpawn { get; init; }
+
+	// Whether an emitter without a lifetime of its own goes on for good, though it isn't said to repeat.
+	public bool EndlessEmitters { get; init; }
+
+	// Whether the distance fog thickens along its environment's curve, up to where that ends, rather than evenly.
+	public bool FogFollowsCurve { get; init; }
+
+	// Whether light is mapped to the display by the engine's own film curve (see DisplayGrade), rather than the scene's nearest to it.
+	public bool BakesFilmCurve { get; init; }
 
 	// Skeletons found by folder as well as by name; shared rigs preferred and first person ones passed over when bone counts tie.
 	public string[] SkeletonRoots { get; init; } = Array.Empty<string>();
@@ -172,6 +191,11 @@ public sealed record GameConventions
 	// The game modes a level is read for, most wanted first; a level with none of them is read for its first mode.
 	public string[] PreferredGameModes { get; init; } = Array.Empty<string>();
 
+	// What a level's sub worlds can be split by besides its game mode (the time of day, who hosts the match), by the name the
+	// level's description gives it, and the option levels are read for: sub worlds for the others aren't read. A level without
+	// the option is read for its first; an empty one stands for none of them.
+	public IReadOnlyDictionary<string, string> LevelOptions { get; init; } = new Dictionary<string, string>();
+
 	// Whether levels are lit indirectly by light probes that look round them while they're played, in place of flat ambient
 	// light with bounces under cover.
 	public bool LiveIndirectLight { get; init; }
@@ -185,6 +209,10 @@ public sealed record GameConventions
 	// Whether levels are split into layers (LayerData, placed by LayerReferenceObjectData), whose objects the level itself
 	// can list by pointer, and place single objects and prefabs by ObjectReferenceObjectData and the prefab references.
 	public bool LevelLayers { get; init; }
+
+	// Whether something a level's logic has a spawn event for isn't there until the logic spawns it: a mission's props,
+	// one of the states a place goes through.
+	public bool SpawnsWait { get; init; }
 
 	// Whether a sub world the level doesn't load on its own is read when it is for the level's game mode: its inclusion
 	// settings name the mode, it holds sub worlds whose do, or the level's logic spawns it for the mode.

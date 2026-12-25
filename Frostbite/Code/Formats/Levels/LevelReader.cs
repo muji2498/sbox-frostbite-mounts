@@ -7,7 +7,7 @@ namespace Frostbite.Levels;
 
 // Inside the namespace so these win over s&box's global vector types.
 
-public sealed record LevelDescription( string NameId, int SortIndex );
+public sealed record LevelDescription( string NameId, int SortIndex, string LoadingScreen = null );
 
 public sealed record LevelSpawn( Matrix Transform, string GameMode, bool Alternate = false );
 
@@ -44,6 +44,8 @@ public sealed partial class LevelReader
 {
 	readonly AssetDatabase _db;
 	readonly HashSet<string> _visited = new( StringComparer.OrdinalIgnoreCase );
+	// Sub worlds the level names but not for how it's read: its night's, by day.
+	readonly HashSet<string> _leftOut = new( StringComparer.OrdinalIgnoreCase );
 	// The level's weather sub worlds, read once the level is: only the best ranked one loads.
 	readonly List<(int Rank, EbxObject Reference, EbxPartition Partition, Matrix Parent)> _weathers = new();
 
@@ -97,10 +99,15 @@ public sealed partial class LevelReader
 		if ( (Deref( root?["Description"] ) ?? root?.GetArray( "LevelDescriptions" ).Select( Deref ).FirstOrDefault()) is not { } description ) return null;
 
 		int sortIndex = -1;
+		string loadingScreen = null;
 		if ( description["Components"] is IEnumerable<object> components )
 			foreach ( var component in components.Select( Deref ) )
-				if ( component?.Type == "UILevelDescriptionComponent" && component["SortIndex"] is int index ) sortIndex = index;
-		return new LevelDescription( description["Name"] as string, sortIndex );
+			{
+				if ( component?.Type != "UILevelDescriptionComponent" ) continue;
+				if ( component["SortIndex"] is int index ) sortIndex = index;
+				if ( component["MPLoadingAssetPath"] is string { Length: > 0 } screen ) loadingScreen = screen;
+			}
+		return new LevelDescription( description["Name"] as string, sortIndex, loadingScreen );
 	}
 
 	/// <summary>
@@ -141,6 +148,7 @@ public sealed partial class LevelReader
 		var preferred = db.Conventions.PreferredGameModes.Select( c => modes.FirstOrDefault( m => m.Equals( c, StringComparison.OrdinalIgnoreCase ) ) )
 			.FirstOrDefault( m => m is not null ) ?? modes.FirstOrDefault();
 		reader._gameMode = modes.FirstOrDefault( m => m.Equals( gameMode, StringComparison.OrdinalIgnoreCase ) ) ?? preferred;
+		reader.ReadOptions( levelName );
 		reader.ReadWorld( level, level.Root, Matrix.Identity );
 		reader.ReadWeather();
 		reader.ReadGameModeLayers( levelName );
@@ -208,13 +216,14 @@ public sealed partial class LevelReader
 
 	void ReadObject( EbxPartition partition, EbxObject o, Matrix parent )
 	{
+		if ( Waits( partition, o ) ) { Count( $"waits to be spawned: {NameOf( o["Blueprint"] ) ?? o.Type} in {_db.ResolveFileGuid( partition.FileGuid, "" )}" ); return; }
 		switch ( o.Type )
 		{
 			case "SubWorldReferenceObjectData":
 				// PC sub levels only; a campaign level's stream in by the story, so they're all read.
-				if ( !IncludedInGameMode( o ) ) { Count( $"sub world not in {_gameMode}: {o["BundleName"]}" ); return; }
+				if ( !Included( o ) ) { _leftOut.Add( o["BundleName"] as string ?? "" ); Count( $"sub world not in {string.Join( ", ", _options.Values.Where( v => v.Length > 0 ) )}: {o["BundleName"]}" ); return; }
 				if ( o["BundleName"] is string skipped && _db.Conventions.SkippedSubWorldEndings.Any( e => skipped.EndsWith( e, StringComparison.OrdinalIgnoreCase ) ) )
-				{ Count( $"sub world skipped: {skipped}" ); return; }
+				{ _leftOut.Add( skipped ); Count( $"sub world skipped: {skipped}" ); return; }
 				if ( !o.Get( "AutoLoad", false ) && o.Get( "IsWin32SubLevel", true ) && !o.Get( "Excluded", false ) && WeatherRank( o["BundleName"] as string ) is >= 0 and var rank )
 				{ _weathers.Add( (rank, o, partition, parent) ); return; }
 				bool loaded = o.Get( "AutoLoad", false ) || _campaign || ForGameMode( o );
@@ -340,13 +349,29 @@ public sealed partial class LevelReader
 	internal static string DescriptionOf( AssetDatabase db, string levelName ) =>
 		new[] { "/description_win32", "/description" }.Select( suffix => levelName + suffix ).FirstOrDefault( db.Ebx.ContainsKey );
 
-	public static List<string> GameModes( AssetDatabase db, string levelName )
+	public static List<string> GameModes( AssetDatabase db, string levelName ) => OptionsOf( db, levelName, GameModeCategory );
+
+	const string GameModeCategory = "GameMode";
+
+	// What a level's description lists under one of its categories: its game modes, the times of day it has.
+	static List<string> OptionsOf( AssetDatabase db, string levelName, string category )
 	{
-		var modes = new List<string>();
-		if ( DescriptionOf( db, levelName ) is not { } name || db.GetPartition( name )?.Root?["Categories"] is not IEnumerable<object> categories ) return modes;
-		foreach ( var category in categories.Select( Deref ) )
-			if ( category?["Mode"] is IEnumerable<object> list ) modes.AddRange( list.OfType<string>() );
-		return modes;
+		if ( DescriptionOf( db, levelName ) is not { } name || db.GetPartition( name )?.Root is not { } root ) return new();
+		return root.GetArray( "Categories" ).Select( Deref ).Where( c => category.Equals( c?["Category"] as string, StringComparison.OrdinalIgnoreCase ) )
+			.SelectMany( c => c.GetArray( "Mode" ).OfType<string>() ).ToList();
+	}
+
+	// The option the level is read for under each of its categories, its game mode's among them.
+	readonly Dictionary<string, string> _options = new( StringComparer.OrdinalIgnoreCase );
+
+	void ReadOptions( string levelName )
+	{
+		if ( _gameMode is not null ) _options[GameModeCategory] = _gameMode;
+		foreach ( var (category, wanted) in _db.Conventions.LevelOptions )
+		{
+			var options = OptionsOf( _db, levelName, category );
+			_options[category] = wanted.Length == 0 || options.Contains( wanted, StringComparer.OrdinalIgnoreCase ) ? wanted : options.FirstOrDefault() ?? wanted;
+		}
 	}
 
 	// The mode the level is read for; its own layers, and only the sub worlds it includes, are read.
@@ -379,6 +404,7 @@ public sealed partial class LevelReader
 	void BorrowSpawns( string levelName, string mode )
 	{
 		var other = new LevelReader( _db ) { _campaign = _campaign, _gameMode = mode };
+		other.ReadOptions( levelName );
 		try { other.ReadGameModeLayers( levelName ); }
 		catch ( Exception e ) { Warnings.Add( $"couldn't read {mode}'s spawns: {e.Message}" ); return; }
 		if ( other.SpawnPoints.Count == 0 ) return;
@@ -388,14 +414,15 @@ public sealed partial class LevelReader
 	}
 
 	// A sub world can name the game modes that stream it in (its "GameMode" inclusion criterion): a mode's blockers and props.
-	bool IncludedInGameMode( EbxObject reference )
+	// The level's other options stream sub worlds in the same way; a criterion with no options leaves it to the others.
+	bool Included( EbxObject reference )
 	{
-		if ( _gameMode is null || Deref( reference["InclusionSettings"] ) is not { } inclusion ) return true;
+		if ( Deref( reference["InclusionSettings"] ) is not { } inclusion ) return true;
 		foreach ( var setting in inclusion.GetArray( "Settings" ).Select( Deref ) )
 		{
-			if ( setting is null || Find( setting["Criterion"] )?["Name"] is not string criterion
-				|| !criterion.Equals( "GameMode", StringComparison.OrdinalIgnoreCase ) ) continue;
-			if ( !setting.GetArray( "EnabledOptions" ).OfType<string>().Any( m => m.Equals( _gameMode, StringComparison.OrdinalIgnoreCase ) ) ) return false;
+			if ( setting is null || Find( setting["Criterion"] )?["Name"] is not string criterion || !_options.TryGetValue( criterion, out var chosen ) ) continue;
+			var options = setting.GetArray( "EnabledOptions" );
+			if ( options.Count > 0 && !options.OfType<string>().Contains( chosen, StringComparer.OrdinalIgnoreCase ) ) return false;
 		}
 		return true;
 	}
@@ -454,7 +481,7 @@ public sealed partial class LevelReader
 		var modes = GameModes( _db, levelName );
 		var mode = _gameMode;
 		var named = layers.Where( l => mode is not null && l[folder.Length..].Equals( mode, StringComparison.OrdinalIgnoreCase ) ).ToList();
-		var chosen = named.Count > 0 ? named : modes.Count == 1 ? layers : new List<string>();
+		var chosen = named.Count > 0 ? named : modes.Count == 1 ? layers.Where( l => !_leftOut.Contains( l ) ).ToList() : new List<string>();
 
 		foreach ( var layer in chosen )
 		{
@@ -582,14 +609,14 @@ public sealed partial class LevelReader
 			int per = ToInt( member["PhysicsPartCountPerInstance"] );
 			if ( first < 0 || per <= 0 ) { Count( "static model group member without placements" ); continue; }
 
-			parts ??= ReadHavokInstances( group );
+			parts ??= ReadHavokInstances( group, alone: members.Where( m => m is not null && m.GetArray( "InstanceTransforms" ).Count == 0 ).Sum( m => ToInt( m["InstanceCount"] ) ) == 1 );
 			for ( int i = 0; i < count; i++ )
 				if ( parts.TryGetValue( first + i * per, out var m ) ) Add( m * parent, i );
 				else Count( "static model group instance missing from havok" );
 		}
 	}
 
-	Dictionary<int, Matrix> ReadHavokInstances( EbxObject group )
+	Dictionary<int, Matrix> ReadHavokInstances( EbxObject group, bool alone )
 	{
 		var result = new Dictionary<int, Matrix>();
 		var asset = HavokAssetOf( group );
@@ -614,7 +641,7 @@ public sealed partial class LevelReader
 			return result;
 		}
 
-		start = FindCompoundInstanceArray( data );
+		start = FindCompoundInstanceArray( data, alone );
 		if ( start < 0 ) { Warnings.Add( $"no instance array in {name}" ); return result; }
 		int previous = -1;
 		for ( int o = start; IsCompoundInstance( data, o ) && CompoundPart( data, o ) > previous; o += 128 )
@@ -638,11 +665,13 @@ public sealed partial class LevelReader
 			.Select( body => body?.GetObject( "Asset" ) ).FirstOrDefault( a => a?["Name"] is string );
 
 	// The other instance layout, 128 bytes each: the rotation's axes (x, y, z; each padded to 16 bytes), the translation, the
-	// scale, then the instance's first physics part in the low 16 bits of the word at 84. The array starts at part 0.
-	static int FindCompoundInstanceArray( byte[] data )
+	// scale, then the instance's first physics part in the low 16 bits of the word at 84. The array starts at part 0, followed
+	// by the part after it unless the group has the one instance alone.
+	static int FindCompoundInstanceArray( byte[] data, bool alone )
 	{
-		for ( int o = 0; o + 256 <= data.Length; o += 16 )
-			if ( IsCompoundInstance( data, o ) && CompoundPart( data, o ) == 0 && IsCompoundInstance( data, o + 128 ) && CompoundPart( data, o + 128 ) > 0 )
+		for ( int o = 0; o + 128 <= data.Length; o += 16 )
+			if ( IsCompoundInstance( data, o ) && CompoundPart( data, o ) == 0
+				&& (alone || IsCompoundInstance( data, o + 128 ) && CompoundPart( data, o + 128 ) > 0) )
 				return o;
 		return -1;
 	}
@@ -657,7 +686,8 @@ public sealed partial class LevelReader
 			float x = F( data, o + axis ), y = F( data, o + axis + 4 ), z = F( data, o + axis + 8 );
 			if ( MathF.Abs( x * x + y * y + z * z - 1 ) > 2e-3f ) return false;
 		}
-		float sx = F( data, o + 64 ), sy = F( data, o + 68 ), sz = F( data, o + 72 );
+		// A mirrored instance's scale is negative along an axis.
+		float sx = MathF.Abs( F( data, o + 64 ) ), sy = MathF.Abs( F( data, o + 68 ) ), sz = MathF.Abs( F( data, o + 72 ) );
 		return sx > 1e-3f && sy > 1e-3f && sz > 1e-3f && sx < 1000 && sy < 1000 && sz < 1000 && float.IsFinite( F( data, o + 48 ) );
 	}
 

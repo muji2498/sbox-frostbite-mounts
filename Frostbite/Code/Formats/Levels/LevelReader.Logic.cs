@@ -324,6 +324,7 @@ public sealed partial class LevelReader
 			// Known before it's read: another layer's are read after the level's root.
 			if ( EventId( c, "TargetEvent" ) is SpawnEvent or UnspawnEvent )
 			{
+				if ( EventId( c, "TargetEvent" ) == SpawnEvent ) KeepWait( c );
 				if ( Deref( c["Target"] ) is { } spawned && IsReference( spawned ) ) _spawnObjects.Add( spawned );
 				else if ( c["Target"] is EbxPointer { External: { } x } ) _spawnGuids.Add( (x.FileGuid, x.ClassGuid) );
 			}
