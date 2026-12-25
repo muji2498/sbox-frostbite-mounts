@@ -26,13 +26,31 @@ public sealed class ManifestFileSystem( IGameFileSource source ) : CasFileSystem
 
 	public override string Describe() => $"{_folders.Count} catalogs, {CasEntries.Count} CAS resources, {_bundleCount} manifest bundles, {_chunks.Count} manifest chunks";
 
-	public override void Initialize( Action<string> log )
+	DbObject ReadLayout()
 	{
 		var original = ReadTocFile( $"{Root( false )}/{Layout}" ) ?? throw new System.IO.FileNotFoundException( $"{Root( false )}/{Layout} not found" );
 		// A patch's layout is whole, so it stands in for the original.
 		var layout = ReadTocFile( $"{Root( true )}/{Layout}" ) ?? original;
+		if ( _folders.Count == 0 ) _folders.AddRange( ArchiveFolders( layout ) );
+		return layout;
+	}
 
-		_folders.AddRange( ArchiveFolders( layout ) );
+	// The layouts name the manifest by its hash.
+	public override string Version()
+	{
+		ReadLayout();
+		var hash = new FileHash( Source );
+		foreach ( var patch in new[] { false, true } )
+		{
+			hash.Contents( $"{Root( patch )}/{Layout}" );
+			foreach ( var folder in _folders ) hash.Length( $"{Root( patch )}/{folder}/{Catalog}" );
+		}
+		return hash.ToString();
+	}
+
+	public override void Initialize( Action<string> log )
+	{
+		var layout = ReadLayout();
 		for ( int folder = 0; folder < _folders.Count; folder++ )
 			foreach ( var patch in new[] { false, true } )
 				ReadCatalog( folder, patch );

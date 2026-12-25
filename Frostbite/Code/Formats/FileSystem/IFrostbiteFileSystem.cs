@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using Frostbite.IO;
@@ -66,19 +67,30 @@ public interface IFrostbiteFileSystem : IDisposable
 	IEnumerable<BundleData> EnumerateBundles( Action<string> log );
 	byte[] GetData( in DataRef data, int expectedSize = -1 );
 	string Describe();
+
+	/// <summary>Tells one state of the game's files from another without reading them through: what's kept of them is kept under it.</summary>
+	string Version();
+
+	/// <summary>The same data by where it is in the files, if it's in one place.</summary>
+	DataRef Placed( in DataRef data );
+
+	/// <summary>Writes what reading <paramref name="used"/> takes, for <see cref="Load"/> to stand in for <see cref="Initialize"/>.</summary>
+	void Save( BinaryWriter to, IEnumerable<DataRef> used );
+	void Load( BinaryReader from );
 }
 
 /// <summary>
 /// Shared CAS plumbing: file streams, catalog lookup, block decoding.
 /// </summary>
-public abstract class CasFileSystemBase : IFrostbiteFileSystem
+public abstract partial class CasFileSystemBase : IFrostbiteFileSystem
 {
 	protected readonly IGameFileSource Source;
 
 	readonly List<string> _files = new();
 	readonly Dictionary<string, int> _fileIndex = new( StringComparer.OrdinalIgnoreCase );
-	readonly Dictionary<int, Stream> _openStreams = new();
-	readonly object _streamLock = new();
+	readonly object _fileLock = new();
+	// Open streams nobody is reading, by file: each read takes one, so reads don't wait for each other.
+	readonly ConcurrentDictionary<int, ConcurrentBag<Stream>> _idle = new();
 
 	// SHA1 to the compressed entry's location in a CAS archive.
 	protected readonly Dictionary<Sha1, (int File, long Offset, int Size)> CasEntries = new();
@@ -94,7 +106,7 @@ public abstract class CasFileSystemBase : IFrostbiteFileSystem
 
 	public int FileId( string path )
 	{
-		lock ( _streamLock )
+		lock ( _fileLock )
 		{
 			if ( _fileIndex.TryGetValue( path, out int idx ) ) return idx;
 			idx = _files.Count;
@@ -104,19 +116,18 @@ public abstract class CasFileSystemBase : IFrostbiteFileSystem
 		}
 	}
 
-	public string FilePath( int id ) => _files[id];
+	public string FilePath( int id )
+	{
+		lock ( _fileLock ) return _files[id];
+	}
 
 	public byte[] ReadRaw( int file, long offset, int size )
 	{
 		var buffer = new byte[size];
-		lock ( _streamLock )
+		var idle = _idle.GetOrAdd( file, _ => new() );
+		if ( !idle.TryTake( out var stream ) ) stream = Source.OpenRead( FilePath( file ) );
+		try
 		{
-			if ( !_openStreams.TryGetValue( file, out var stream ) )
-			{
-				stream = Source.OpenRead( _files[file] );
-				_openStreams[file] = stream;
-			}
-
 			stream.Position = offset;
 			int read = 0;
 			while ( read < size )
@@ -126,6 +137,7 @@ public abstract class CasFileSystemBase : IFrostbiteFileSystem
 				read += n;
 			}
 		}
+		finally { idle.Add( stream ); }
 		return buffer;
 	}
 
@@ -226,10 +238,7 @@ public abstract class CasFileSystemBase : IFrostbiteFileSystem
 
 	public void Dispose()
 	{
-		lock ( _streamLock )
-		{
-			foreach ( var s in _openStreams.Values ) s.Dispose();
-			_openStreams.Clear();
-		}
+		foreach ( var idle in _idle.Values )
+			while ( idle.TryTake( out var stream ) ) stream.Dispose();
 	}
 }

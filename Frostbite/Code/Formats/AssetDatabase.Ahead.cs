@@ -74,7 +74,7 @@ public sealed partial class AssetDatabase
 	byte[] Decode( object key ) => key switch
 	{
 		Guid id => Chunks.TryGetValue( id, out var info ) ? FileSystem.GetData( info.Data ) : null,
-		ResAssetInfo res => FileSystem.GetData( res.Data, res.Data.IsPatched ? -1 : (int)res.OriginalSize ),
+		ResAssetInfo res => ReadRes( res ),
 		_ => null,
 	};
 

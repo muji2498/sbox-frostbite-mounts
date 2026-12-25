@@ -11,16 +11,24 @@ namespace Frostbite.FileSystem;
 public sealed class PatchedBundle
 {
 	readonly CasFileSystemBase _fs;
+	readonly int _index;
 	readonly int _baseFile, _patchFile;
 	readonly long _baseData, _deltaData;
 	readonly int _baseLength, _deltaLength;
 	readonly object _lock = new();
-	List<Segment> _segments;
-	readonly record struct Segment( long Out, int Length, int Base, int BaseLength, uint Op, int Delta, int DeltaLength );
-
-	PatchedBundle( CasFileSystemBase fs, int baseFile, long baseData, int baseLength, int patchFile, long deltaData, int deltaLength )
+	readonly record struct Segment( long Out, int Length, int Base, int BaseLength, uint Op, int Delta, int DeltaLength )
 	{
-		_fs = fs;
+		public long End => Out + Length;
+	}
+
+	// Its segments as far as it's been walked, and the walk to go on with; how many of them the cache has.
+	List<Segment> _segments;
+	IEnumerator<Segment> _walk;
+	int _saved;
+
+	PatchedBundle( CasFileSystemBase fs, int index, int baseFile, long baseData, int baseLength, int patchFile, long deltaData, int deltaLength )
+	{
+		(_fs, _index) = (fs, index);
 		(_baseFile, _baseData, _baseLength) = (baseFile, baseData, baseLength);
 		(_patchFile, _deltaData, _deltaLength) = (patchFile, deltaData, deltaLength);
 	}
@@ -66,20 +74,17 @@ public sealed class PatchedBundle
 		foreach ( var e in bundle.Res ) { e.Data = DataRef.Patched( index, offset, (int)e.OriginalSize ); offset += e.OriginalSize; }
 		foreach ( var c in bundle.Chunks ) { c.Data = DataRef.Patched( index, offset, (int)c.OriginalSize ); offset += c.OriginalSize; }
 
-		patched = new PatchedBundle( fs, baseFile, baseOffset + 4 + baseHeader, hasBase ? baseSize - 4 - baseHeader : 0,
+		patched = new PatchedBundle( fs, index, baseFile, baseOffset + 4 + baseHeader, hasBase ? baseSize - 4 - baseHeader : 0,
 			patchFile, patchOffset + 16 + headerSection, dataSection );
 		return bundle;
 	}
 
 	public byte[] Read( long offset, int size )
 	{
-		var segments = Segments();
 		var result = new byte[size];
-		int i = FindSegment( segments, offset );
 		long end = offset + size;
-		for ( ; i < segments.Count && segments[i].Out < end; i++ )
+		foreach ( var s in Segments( offset, end ) )
 		{
-			var s = segments[i];
 			var bytes = Decode( s );
 			long from = Math.Max( offset, s.Out ), to = Math.Min( end, s.Out + Math.Min( s.Length, bytes.Length ) );
 			if ( to > from ) Buffer.BlockCopy( bytes, (int)(from - s.Out), result, (int)(from - offset), (int)(to - from) );
@@ -107,15 +112,79 @@ public sealed class PatchedBundle
 		return CasBlocks.DecodePatched( baseBytes, delta );
 	}
 
-	List<Segment> Segments()
+	// The segments a stretch of the output comes from.
+	Segment[] Segments( long from, long to )
 	{
-		lock ( _lock ) return _segments ??= Scan();
+		lock ( _lock )
+		{
+			if ( _segments is null ) LoadWalk();
+			while ( (_segments.Count == 0 || _segments[^1].End < to) && WalkOn() ) { }
+			int first = _segments.Count == 0 ? 0 : FindSegment( _segments, from ), last = first;
+			while ( last < _segments.Count && _segments[last].Out < to ) last++;
+			return _segments.GetRange( first, last - first ).ToArray();
+		}
 	}
 
-	// Walks the delta stream (ops as in CasBlocks.DecodePatched), sizing each op's output from block headers.
-	List<Segment> Scan()
+	bool WalkOn()
 	{
-		var segments = new List<Segment>();
+		// Picked up from the cache, it goes over what's known again first.
+		if ( _walk is null )
+		{
+			_walk = Walk().GetEnumerator();
+			for ( int i = 0; i < _segments.Count; i++ ) _walk.MoveNext();
+		}
+		if ( !_walk.MoveNext() ) return false;
+		_segments.Add( _walk.Current );
+		return true;
+	}
+
+	string WalkKey => $"frostbite-bundle-walk-{_index}";
+
+	void LoadWalk()
+	{
+		_segments = new();
+		try
+		{
+			if ( _fs.LoadCache?.Invoke( WalkKey ) is not { Length: > 0 } data ) return;
+			var r = new DataReader( data );
+			long output = 0;
+			while ( !r.Eof )
+			{
+				var segment = new Segment( output, r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadUInt32(), r.ReadInt32(), r.ReadInt32() );
+				_segments.Add( segment );
+				output = segment.End;
+			}
+			_saved = _segments.Count;
+		}
+		catch { _segments.Clear(); }
+	}
+
+	internal void SaveWalk()
+	{
+		lock ( _lock )
+		{
+			if ( _segments is null || _segments.Count == _saved ) return;
+			var data = new MemoryStream();
+			var w = new BinaryWriter( data );
+			foreach ( var s in _segments ) { w.Write( s.Length ); w.Write( s.Base ); w.Write( s.BaseLength ); w.Write( s.Op ); w.Write( s.Delta ); w.Write( s.DeltaLength ); }
+			_fs.SaveCache( WalkKey, data.ToArray() );
+			_saved = _segments.Count;
+		}
+	}
+
+	internal void Save( BinaryWriter to )
+	{
+		to.Write( _baseFile ); to.Write( _baseData ); to.Write( _baseLength );
+		to.Write( _patchFile ); to.Write( _deltaData ); to.Write( _deltaLength );
+	}
+
+	internal static PatchedBundle Load( CasFileSystemBase fs, int index, BinaryReader from ) =>
+		new( fs, index, from.ReadInt32(), from.ReadInt64(), from.ReadInt32(), from.ReadInt32(), from.ReadInt64(), from.ReadInt32() );
+
+	// Walks the delta stream (ops as in CasBlocks.DecodePatched), sizing each op's output from block headers. The ebx come
+	// first in a bundle and the chunks last, so what's asked for early on takes only the start of it.
+	IEnumerable<Segment> Walk()
+	{
 		var d = new DataReader( _fs.ReadRaw( _patchFile, _deltaData, _deltaLength ) );
 		long output = 0;
 		int basePos = 0;
@@ -128,10 +197,11 @@ public sealed class PatchedBundle
 			return CasBlocks.BlockSize( new DataReader( _fs.ReadRaw( _baseFile, _baseData + basePos, n ) ) );
 		}
 
-		void Add( int length, int baseStart, int baseLength, uint op, int delta, int deltaLength )
+		Segment Next( int length, int baseStart, int baseLength, uint op, int delta, int deltaLength )
 		{
-			segments.Add( new Segment( output, length, baseStart, baseLength, op, delta, deltaLength ) );
+			var segment = new Segment( output, length, baseStart, baseLength, op, delta, deltaLength );
 			output += length;
+			return segment;
 		}
 
 		while ( !d.Eof )
@@ -145,7 +215,7 @@ public sealed class PatchedBundle
 					for ( int i = 0; i < count; i++ )
 					{
 						var block = BaseBlock();
-						Add( block.Decompressed, basePos, block.Stored, 0x00000001, 0, 0 );
+						yield return Next( block.Decompressed, basePos, block.Stored, 0x00000001, 0, 0 );
 						basePos += block.Stored;
 					}
 					break;
@@ -162,7 +232,7 @@ public sealed class PatchedBundle
 							length += spliced.Decompressed;
 							d.Position += spliced.Stored;
 						}
-						Add( length, basePos, block.Stored, op, start, d.Position - start );
+						yield return Next( length, basePos, block.Stored, op, start, d.Position - start );
 						basePos += block.Stored;
 						break;
 					}
@@ -172,7 +242,7 @@ public sealed class PatchedBundle
 						var block = BaseBlock();
 						int length = d.ReadUInt16BE() + 1;
 						d.Position += count;
-						Add( length, basePos, block.Stored, op, start, d.Position - start );
+						yield return Next( length, basePos, block.Stored, op, start, d.Position - start );
 						basePos += block.Stored;
 						break;
 					}
@@ -181,7 +251,7 @@ public sealed class PatchedBundle
 					for ( int i = 0; i < count; i++ )
 					{
 						var block = CasBlocks.BlockSize( d );
-						Add( block.Decompressed, -1, 0, 0x30000001, d.Position, block.Stored );
+						yield return Next( block.Decompressed, -1, 0, 0x30000001, d.Position, block.Stored );
 						d.Position += block.Stored;
 					}
 					break;
@@ -199,10 +269,9 @@ public sealed class PatchedBundle
 		while ( basePos < _baseLength )
 		{
 			var block = BaseBlock();
-			Add( block.Decompressed, basePos, block.Stored, 0x00000001, 0, 0 );
+			yield return Next( block.Decompressed, basePos, block.Stored, 0x00000001, 0, 0 );
 			basePos += block.Stored;
 		}
-		return segments;
 	}
 
 	static uint BE( byte[] b, int o ) => (uint)(b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]);

@@ -83,7 +83,8 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		}
 
 		long assets = watch.ElapsedMilliseconds;
-		var extra = RegisterGameContent( context );
+		string extra;
+		using ( Database.KeepReads( "mount" ) ) extra = RegisterGameContent( context );
 		Log.Info( $"{Title}: registered {models} models, {textures} textures{extra} in {watch.ElapsedMilliseconds} ms ({assets} ms for models and textures)" );
 
 		IsMounted = true;

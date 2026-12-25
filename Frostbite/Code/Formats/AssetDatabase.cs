@@ -70,6 +70,12 @@ public sealed partial class AssetDatabase : IDisposable
 	public void Initialize()
 	{
 		var watch = System.Diagnostics.Stopwatch.StartNew();
+		if ( FileSystem is CasFileSystemBase cas )
+		{
+			cas.LoadCache = key => LoadCache?.Invoke( CacheKey( key ) );
+			cas.SaveCache = ( key, bytes ) => SaveCache?.Invoke( CacheKey( key ), bytes );
+		}
+		if ( LoadIndex() ) return;
 		FileSystem.Initialize( Log );
 		Log?.Invoke( $"{FileSystem.Describe()} in {watch.ElapsedMilliseconds} ms" );
 		watch.Restart();
@@ -106,7 +112,14 @@ public sealed partial class AssetDatabase : IDisposable
 			}
 		}
 
+		// Hashes tell the game's data apart; from here on it's by its place, which takes no looking up.
+		Fingerprint();
+		foreach ( var e in Ebx.Values ) e.Data = FileSystem.Placed( e.Data );
+		foreach ( var e in Res.Values ) e.Data = FileSystem.Placed( e.Data );
+		foreach ( var c in Chunks.Values ) c.Data = FileSystem.Placed( c.Data );
+
 		Log?.Invoke( $"Indexed {Ebx.Count} ebx, {Res.Count} res, {Chunks.Count} chunks from {Bundles.Count} bundles in {watch.ElapsedMilliseconds} ms" );
+		SaveIndex();
 	}
 
 	// A cache that outlives this database, by key. Null: no cache.
@@ -134,7 +147,8 @@ public sealed partial class AssetDatabase : IDisposable
 		return data is null ? null : new EbxReader( data ).ReadPartition();
 	}
 
-	public byte[] GetEbxData( EbxAssetInfo info ) => FileSystem.GetData( info.Data, info.Data.IsPatched ? -1 : (int)info.OriginalSize );
+	public byte[] GetEbxData( EbxAssetInfo info ) =>
+		ReadKept( info, info.OriginalSize, () => FileSystem.GetData( info.Data, info.Data.IsPatched ? -1 : (int)info.OriginalSize ) );
 
 	public byte[] GetEbxData( string name ) => Ebx.TryGetValue( name, out var info ) ? GetEbxData( info ) : null;
 
@@ -159,7 +173,10 @@ public sealed partial class AssetDatabase : IDisposable
 		Log?.Invoke( $"Prefetched {res.Count} meshes: {bytes / (1024 * 1024)} MB in {watch.ElapsedMilliseconds} ms" );
 	}
 
-	public byte[] GetResData( ResAssetInfo info ) => TakeAhead( info ) ?? FileSystem.GetData( info.Data, info.Data.IsPatched ? -1 : (int)info.OriginalSize );
+	public byte[] GetResData( ResAssetInfo info ) => TakeAhead( info ) ?? ReadRes( info );
+
+	byte[] ReadRes( ResAssetInfo info ) =>
+		ReadKept( info, info.OriginalSize, () => FileSystem.GetData( info.Data, info.Data.IsPatched ? -1 : (int)info.OriginalSize ) );
 
 	public byte[] GetChunkData( Guid id ) => TakeAhead( id ) ?? (Chunks.TryGetValue( id, out var info ) ? FileSystem.GetData( info.Data ) : null);
 

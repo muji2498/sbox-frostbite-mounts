@@ -20,8 +20,9 @@ public sealed class SuperBundleFileSystem : CasFileSystemBase
 
 	public override string Describe() => $"{_superBundles.Count} superbundles, {CasEntries.Count} CAS resources";
 
-	public override void Initialize( Action<string> log )
+	void ReadLayout()
 	{
+		if ( _baseRoots.Count > 0 ) return;
 		// DLC roots first (their superbundles only exist there), then the base game.
 		for ( int i = 0; i < 16; i++ )
 		{
@@ -42,6 +43,26 @@ public sealed class SuperBundleFileSystem : CasFileSystemBase
 					_superBundles.Add( name );
 			}
 		}
+	}
+
+	public override string Version()
+	{
+		ReadLayout();
+		var hash = new FileHash( Source );
+		foreach ( var root in _baseRoots.Append( PatchRoot ) )
+		{
+			hash.Contents( root.Replace( "Data", "package.mft" ) );
+			hash.Contents( $"{root}/cas.cat" );
+		}
+		foreach ( var superBundle in _superBundles )
+			foreach ( var file in new[] { FindBase( superBundle, "toc" ), FindBase( superBundle, "sb" ), $"{PatchRoot}/{superBundle}.toc", $"{PatchRoot}/{superBundle}.sb" } )
+				if ( file is not null ) hash.Length( file );
+		return hash.ToString();
+	}
+
+	public override void Initialize( Action<string> log )
+	{
+		ReadLayout();
 
 		// Patch catalog first so newer data wins.
 		LoadCatalog( PatchRoot );

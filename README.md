@@ -19,6 +19,9 @@ sounds and more into s&box resources at runtime. No game assets are exported or 
 The first time a map loads, its shaders are compiled, with the progress on screen; the map can be played meanwhile, and
 later loads reuse them.
 
+The first time a game is mounted, and each map opened, takes longer: what's found in the game's files is kept in the
+engine's cache, about 25 MB for a game and 10 MB for a map. It can be cleared at any time, and is written again.
+
 While a map is loaded, the menu bar has menus for what it offers: **Game Mode** (loads the map for another of its modes),
 **Stage** (the mode's stages), **Flags** (capture points) and the map's events (**Levolution** in Battlefield 4). They're
 for the host and admins. `frostbite_hud 0` turns off the games' own HUD and minimap.

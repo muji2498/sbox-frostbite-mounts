@@ -61,6 +61,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 	{
 		var db = Host.Database ?? throw new InvalidOperationException( $"{Host.Title} isn't mounted" );
 		FrostbiteEffect.ClearCaches();
+		using var kept = db.KeepReads( levelName );
 
 		var timer = new Timings();
 		db.RunOnWorker( () => db.Formats.Materials.LoadShaders( db, levelName ) );
