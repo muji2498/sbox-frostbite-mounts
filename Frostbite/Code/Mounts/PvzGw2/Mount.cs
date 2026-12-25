@@ -21,7 +21,24 @@ public sealed class Mount : FrostbiteGameMount
 	protected override GameConventions Conventions => PvzGw2Conventions.Value;
 
 	protected override string RegisterGameContent( MountContext context ) =>
-		$", {RegisterLevels( context )} maps, {RegisterSounds( context )} sounds and {RegisterSpeech( context )} lines of speech";
+		$", {RegisterCharacters( context )} characters, {RegisterLevels( context )} maps, {RegisterSounds( context )} sounds and {RegisterSpeech( context )} lines of speech";
+
+	protected override void ReleaseGameContent()
+	{
+		PvzNpcClips.Release();
+		base.ReleaseGameContent();
+	}
+
+	int RegisterCharacters( MountContext context )
+	{
+		int count = 0;
+		foreach ( var (spec, meshes) in PvzCharacterPrefab.Available( Database ) )
+		{
+			context.Add( ResourceType.PrefabFile, spec.Path, new PvzCharacterPrefab( spec, meshes ) );
+			count++;
+		}
+		return count;
+	}
 
 	// What levels, their logic and props play. Only their type tells sounds from the waves they're made of.
 	int RegisterSounds( MountContext context )
