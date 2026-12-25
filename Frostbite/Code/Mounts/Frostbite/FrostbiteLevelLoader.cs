@@ -74,7 +74,11 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		db.Formats.Materials.LoadShaders( db, levelName );
 		timer.Mark( "shaders" );
 
-		// The terrain is read, and the meshes' buffers and textures decoded, on worker threads while the meshes load.
+		// The sky and the terrain are read, and the meshes' buffers and textures decoded, on worker threads while the meshes load.
+		var environment = level.Environment;
+		if ( environment is not null ) db.RunOnWorker( () => FrostbiteSkyLight.ReadAhead( Host, environment ) );
+		using var skyAhead = db.ReadTexturesAhead( new[] { environment?.PanoramicTexture, environment?.PanoramicAlphaTexture, environment?.SkyGradientTexture }
+			.Where( texture => texture is not null && !Host.HasLoaded( texture ) ).Distinct().ToList(), db.AheadBudget );
 		if ( level.Terrain is not null ) FrostbiteTerrainLoader.ReadAhead( Host, levelName, db, level.Terrain );
 		using var ahead = db.ReadAhead( level.Meshes.Select( m => m.Mesh ).Distinct().ToList(), Host.HasLoaded, db.AheadBudget );
 
@@ -118,19 +122,15 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		lightmap.Area = bakeArea;
 		root.Components.Create<FrostbiteSkyOcclusion>().Area = bakeArea;
 		navMesh.Area = bakeArea;
+		FrostbiteIndirectLight indirect = null;
 		if ( Conventions.LiveIndirectLight )
 		{
 			// With neither sun nor lamps there's nothing to bounce, and rooms would go black: the flat ambient light stays.
 			if ( level.Lights.Count > 0 || level.Environment is not { SunColor.IsNearZeroLength: true } )
 			{
-				var indirect = root.Components.Create<FrostbiteIndirectLight>();
+				indirect = root.Components.Create<FrostbiteIndirectLight>();
 				indirect.Area = bakeArea;
 				indirect.Sunless = level.Environment is not { SunColor.IsNearZeroLength: false };
-				if ( level.Environment is { } lit && FrostbiteSkyLight.Of( Host, lit ) is { } skyLight )
-				{
-					indirect.Sky = skyLight.Rows.ToList();
-					indirect.Ground = skyLight.Ground;
-				}
 			}
 		}
 		else
@@ -140,7 +140,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			probes.Key = LevelKey;
 			probes.Luminance = level.Environment?.LuminanceToScene ?? 1;
 			FrostbiteBounceProbes.Register( LevelKey, level );
-			if ( level.Environment is { Photometric: true, PanoramicTexture: { } panorama } environment )
+			if ( environment is { Photometric: true, PanoramicTexture: { } panorama } )
 			{
 				probes.Panorama = Host.LoadTexture( panorama );
 				probes.PanoramaRows = new Vector2( environment.PanoramicUV.z, environment.PanoramicUV.w );
@@ -333,7 +333,13 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 
 		AddAmbience( root, level );
 		timer.Mark( "sound" );
-		AddLighting( root, level.Environment );
+		var skyLight = environment is null ? null : FrostbiteSkyLight.Of( Host, environment );
+		if ( indirect is not null && skyLight is not null )
+		{
+			indirect.Sky = skyLight.Rows.ToList();
+			indirect.Ground = skyLight.Ground;
+		}
+		AddLighting( root, environment, skyLight );
 		AddLights( root, level, movers );
 		if ( level.Fades.Count > 0 && root.Components.Get<FrostbiteLogic>() is not null || level.Interiors.Count > 0 )
 		{

@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Linq;
 using Frostbite.Levels;
+using Frostbite.Resources;
 
 namespace FrostbiteMounts;
 
@@ -30,8 +32,8 @@ sealed class FrostbiteSkyLight
 	{
 		if ( !environment.Photometric ) return null;
 
-		var rows = environment.PanoramicTexture is { } name && host.LoadTexture( name ) is { IsValid: true } panorama
-			? ReadRows( panorama, new Vector2( environment.PanoramicUV.z, environment.PanoramicUV.w ), environment.SkyBrightness ) : null;
+		var rows = environment.PanoramicTexture is { } name
+			? ReadRows( host, name, WindowOf( environment ), environment.SkyBrightness ) : null;
 		var sky = rows is null ? Vector3.Zero : Irradiance( rows );
 
 		var ground = Vector3.Zero;
@@ -58,15 +60,53 @@ sealed class FrostbiteSkyLight
 		return new FrostbiteSkyLight { Rows = rows ?? new Vector3[RowCount], Sky = sky, Ground = ground, Fog = fog };
 	}
 
+	/// <summary>
+	/// Reads what an environment's sky light needs of its panorama, which is among a level's largest textures. Touches nothing of
+	/// the engine's, so it can run on any thread.
+	/// </summary>
+	public static void ReadAhead( FrostbiteGameMount host, LevelEnvironment environment )
+	{
+		if ( environment.Photometric && environment.PanoramicTexture is { } name ) _ = StoredRows( host, name, WindowOf( environment ) );
+	}
+
+	// Panoramas' rows from their own data, by the window they're drawn through; null where it's in a format that isn't read.
+	static readonly ConcurrentDictionary<(string Mount, string Name, Vector2 Window), Lazy<Vector3[]>> Stored = new();
+
+	static Vector3[] StoredRows( FrostbiteGameMount host, string name, Vector2 window )
+	{
+		var db = host.Database;
+		return Stored.GetOrAdd( (host.Ident, name, window), _ => new Lazy<Vector3[]>( () =>
+		{
+			try
+			{
+				if ( !db.Res.TryGetValue( name, out var res ) || db.ReadTexture( res ) is not { Format: TexFormat.BC6H } whole ) return null;
+				var (header, data) = db.ReadOwnTexels( whole, db.DrawnMip( name, whole ) );
+				return ReadRows( down => TextureDecoder.RowMean( header, data, down ), window, 1 );
+			}
+			catch ( Exception ) { return null; }
+		} ) ).Value;
+	}
+
+	static Vector2 WindowOf( LevelEnvironment environment ) => new( environment.PanoramicUV.z, environment.PanoramicUV.w );
+
+	// Reading a row back from the graphics card unpacks the whole panorama for it, so they're taken from its data where they can be.
+	static Vector3[] ReadRows( FrostbiteGameMount host, string name, Vector2 window, float brightness )
+	{
+		if ( StoredRows( host, name, window ) is { } stored ) return stored.Select( row => row * brightness ).ToArray();
+		return host.LoadTexture( name ) is { IsValid: true } panorama ? ReadRows( panorama, window, brightness ) : null;
+	}
+
 	// The panorama's mean along each elevation, as bright as the sky draws it. Null when it can't be read back.
-	public static Vector3[] ReadRows( Texture panorama, Vector2 window, float brightness )
+	public static Vector3[] ReadRows( Texture panorama, Vector2 window, float brightness ) => ReadRows( down => ReadRow( panorama, down ), window, brightness );
+
+	static Vector3[] ReadRows( Func<float, Vector3?> meanAt, Vector2 window, float brightness )
 	{
 		var rows = new Vector3[RowCount];
 		for ( int i = 0; i < rows.Length; i++ )
 		{
 			// As the sky shader maps it: elevations, 1 straight up and 0 the horizon, run down the panorama from the window's highest.
 			float elevation = 1 - (i + 0.5f) / rows.Length;
-			if ( ReadRow( panorama, (window.y - elevation) / MathF.Max( window.y - window.x, 1e-4f ) ) is not { } mean ) return null;
+			if ( meanAt( (window.y - elevation) / MathF.Max( window.y - window.x, 1e-4f ) ) is not { } mean ) return null;
 			rows[i] = mean * brightness;
 		}
 		return rows;

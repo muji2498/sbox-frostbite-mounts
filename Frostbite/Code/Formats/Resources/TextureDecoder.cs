@@ -87,6 +87,24 @@ public static class TextureDecoder
 		return (m, d);
 	}
 
+	/// <summary>The mean colour, linear, of the largest mip's row some way (0 to 1) down it; null for formats it doesn't read.</summary>
+	public static Vector3? RowMean( TextureResource header, byte[] data, float down )
+	{
+		if ( data is null || header.Format != TexFormat.BC6H || header.Type != TextureType.TT_2d ) return null;
+		int row = Math.Clamp( (int)(down * header.Height), 0, header.Height - 1 );
+		int across = (header.Width + 3) / 4, start = row / 4 * across * Bc6h.BlockSize;
+		if ( start + across * Bc6h.BlockSize > data.Length ) return null;
+		Span<float> block = stackalloc float[48];
+		var sum = Vector3.Zero;
+		for ( int x = 0; x < header.Width; x++ )
+		{
+			if ( x % 4 == 0 ) Bc6h.Decode( data.AsSpan( start + x / 4 * Bc6h.BlockSize, Bc6h.BlockSize ), block );
+			int at = (row % 4 * 4 + x % 4) * 3;
+			sum += new Vector3( block[at], block[at + 1], block[at + 2] );
+		}
+		return sum / header.Width;
+	}
+
 	// BC7: subsets, then the bits of the partition, rotation, index selection, colour, alpha, each endpoint's own low bit
 	// and each subset's shared one, by mode.
 	static readonly int[][] Bc7Modes =

@@ -23,6 +23,10 @@ public sealed partial class AssetDatabase
 	static ChunkPart? PartFrom( Resources.TextureResource header, int mip ) =>
 		mip > 0 && header.Type is Resources.TextureType.TT_2d or Resources.TextureType.TT_2dArray && header.OffsetOf( mip ) is > 0 and var from ? new ChunkPart( header.ChunkId, from ) : null;
 
+	/// <summary>A texture's data likewise, read for itself: what's been read ahead stays for whoever loads the texture.</summary>
+	public (Resources.TextureResource Header, byte[] Data) ReadOwnTexels( Resources.TextureResource header, int mip ) =>
+		PartFrom( header, mip ) is { } part ? (header.From( mip ), Decode( part )) : (header, Decode( (object)header.ChunkId ));
+
 	byte[] Decode( ChunkPart part )
 	{
 		if ( !Chunks.TryGetValue( part.Id, out var chunk ) ) return null;
