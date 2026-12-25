@@ -26,7 +26,7 @@ static partial class Program
     {
         for (int id = 0; id < 8; id++)
         {
-            var t = Frostbite.Fb2013.MeshVariationIndex.Of(db).Textures(mesh, id, "levels/", "");
+            var t = Frostbite.Fb2013.MeshVariationIndex.Of(db).Textures(mesh, id);
             if (t.Count == 0) continue;
             Console.WriteLine($"material {id}: " + string.Join("  ", t.Select(kv => $"{kv.Key}={kv.Value}")));
         }
