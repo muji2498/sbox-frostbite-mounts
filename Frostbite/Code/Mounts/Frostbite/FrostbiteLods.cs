@@ -92,8 +92,42 @@ public sealed class FrostbiteLods : Component
 	{
 		_gathered = 0;
 		_renderers.Clear();
-		foreach ( var renderer in GameObject.Components.GetAll<ModelRenderer>( FindMode.EverythingInDescendants ) )
-			if ( renderer.Model is { } model && model.ResourcePath is { } path && Groups.TryGetValue( path, out var group ) )
-				_renderers.Add( (renderer, group) );
+		foreach ( var renderer in GameObject.Components.GetAll<ModelRenderer>( FindMode.EverythingInDescendants ) ) Add( renderer );
+	}
+
+	void Add( ModelRenderer renderer )
+	{
+		if ( renderer.Model is { } model && model.ResourcePath is { } path && Groups.TryGetValue( path, out var group ) ) _renderers.Add( (renderer, group) );
+	}
+
+	/// <summary>Takes in the meshes of an object that comes in as the level plays.</summary>
+	internal void Add( GameObject go )
+	{
+		foreach ( var renderer in go.Components.GetAll<ModelRenderer>( FindMode.EverythingInSelfAndDescendants ) ) Add( renderer );
+	}
+
+	/// <summary>Does something with every mesh drawn, and none held to a level of detail picked for the camera.</summary>
+	internal void WithAllShown( Action act )
+	{
+		var hidden = new List<SceneObject>();
+		var held = new List<(ModelRenderer Renderer, int? Lod)>();
+		foreach ( var (renderer, _) in _renderers )
+		{
+			if ( !renderer.IsValid() ) continue;
+			if ( renderer.SceneObject is { RenderingEnabled: false } sceneObject )
+			{
+				sceneObject.RenderingEnabled = true;
+				hidden.Add( sceneObject );
+			}
+			if ( !renderer.LodOverride.HasValue ) continue;
+			held.Add( (renderer, renderer.LodOverride) );
+			renderer.LodOverride = null;
+		}
+		try { act(); }
+		finally
+		{
+			foreach ( var sceneObject in hidden ) if ( sceneObject.IsValid() ) sceneObject.RenderingEnabled = false;
+			foreach ( var (renderer, lod) in held ) if ( renderer.IsValid() ) renderer.LodOverride = lod;
+		}
 	}
 }

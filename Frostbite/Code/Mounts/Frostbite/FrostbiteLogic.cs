@@ -76,6 +76,22 @@ public sealed class FrostbiteLogic : Component
 		FindEvents();
 	}
 
+	/// <summary>Takes in a part that comes in as the level plays, as its switches stand.</summary>
+	internal void Join( FrostbiteSwitched part )
+	{
+		if ( _graph is null ) return;
+		if ( part.Enabled >= 0 ) Bucket( _enabled, part.Enabled ).Add( part );
+		if ( part.Visible >= 0 ) Bucket( _visible, part.Visible ).Add( part );
+		if ( !_switchState.GetValueOrDefault( part.Enabled, true ) ) part.SetEnabled( false );
+		if ( !_switchState.GetValueOrDefault( part.Visible, true ) ) part.SetVisible( false );
+	}
+
+	/// <summary>Lists the level's events again, once all its parts are in.</summary>
+	internal void Settle()
+	{
+		if ( _graph is not null ) FindEvents();
+	}
+
 	// The level as it starts: each switch at its timeline's first frame if it sets one, else on.
 	void ApplyStart()
 	{
@@ -626,7 +642,7 @@ public sealed class FrostbiteBreakable : Component, Component.IDamageable
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastBreak( string key ) => Find( key )?.Break();
+	static void BroadcastBreak( string key ) => FrostbiteStreaming.Tell( () => Find( key ), part => part.Break() );
 
 	internal void Restore()
 	{

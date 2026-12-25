@@ -16,8 +16,8 @@ sounds and more into s&box resources at runtime. No game assets are exported or 
    NPCs and menus build on.
 3. Mount the game. Its maps show in the map picker, and its weapons, props and NPCs in the spawn menu.
 
-The first time a map loads, its shaders are compiled, with the progress on screen; the map can be played meanwhile, and
-later loads reuse them.
+A map can be played once what's around its spawn is in. The rest comes in meanwhile, with the progress on screen: what's
+nearest and biggest first, then the shaders, which are compiled the first time and reused by later loads.
 
 The first time a game is mounted, and each map opened, takes longer: what's found in the game's files is kept in the
 engine's cache, about 25 MB for a game and 10 MB for a map. It can be cleared at any time, and is written again.

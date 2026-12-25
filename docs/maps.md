@@ -8,7 +8,14 @@ How the mounts turn a game's levels into scenes. Source files are under `Frostbi
 seasons' (`s{n}/...`, e.g. `s1/levels/crait_01/crait_01`); its campaign isn't loaded. A level's scene holds its preferred
 game mode, and each other mode is a scene below it (`{level}.scene/{mode}.scene`).
 
-They are built from the level's data (`Formats/Levels/LevelReader.cs`):
+They are built from the level's data (`Formats/Levels/LevelReader.cs`). As a level is played, its scene is built with the
+terrain, the lights, the meshes the level animates or recolours, and those within 50 m of one of its spawn points or that take
+up a good part of the view from there (`FrostbiteLevelLoader.Meshes.cs`). `FrostbiteStreaming` then places the
+others a few a frame, those that stand out most to whoever is in the level first, reads what the buildings break into, and
+opens the other spawn points. What looks at the whole level waits for it: the light probes, the navmesh and the second
+drawing of the sky occlusion. Each player's machine brings in its own, from the list of what the host still had to come
+when they joined. What the host breaks before a player's machine has it in is broken there as soon as
+it is. A level opened in the editor, not played, is built whole.
 
 - **Static meshes** - the level (`LevelData`) loads its PC sub levels (`SubWorldReferenceObjectData`: CONTENT,
   Gen4_content), each made of layers (`WorldPartData`) of reference objects: object blueprints (static models, trees,
@@ -39,8 +46,9 @@ They are built from the level's data (`Formats/Levels/LevelReader.cs`):
   block names no textures: `texture_Diffuse` is the mesh variation's `Diffuse`. While the level loads, materials are
   drawn as name matching gives them; once it's up, `FrostbiteShaderPrograms` translates them off the main thread,
   writes each as straight-line HLSL, compiles them up to 128 to a copy of the material's shader (`Shader.CompileAsync`,
-  which caches what it built), and moves each material to its copy, with the progress on screen. What only shows once a
-  prop breaks is compiled with the rest.
+  which caches what it built), and moves each material to its copy, with the progress on screen. What the level
+  starts with is compiled first, and the rest together once it's all in: a copy takes about as long to compile however few
+  programs it holds. What only shows once a prop breaks is compiled with the rest.
 - **SWBF2's pixel shaders** - the same translator, fed by SWBF2's own database (`{level}/rvmdatabase_dx11rvmdatabase`, see
   `Formats/Fb2017/RvmDatabase.cs` and `LevelRenderDatabase.cs`): a mesh's shader block depot names each section's surface
   shader, whose passes say which material parameter each register reads. What its inputs are is read from the vertex

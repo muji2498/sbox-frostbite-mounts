@@ -118,6 +118,7 @@ public static class FrostbiteLightmapBaker
 				await Task.Delay( 100 );
 				await GameTask.MainThread();
 			}
+			await FrostbiteStreaming.Finish( scene );
 			long loaded = timer.ElapsedMilliseconds;
 
 			var host = scene.GetAllComponents<FrostbiteLightmap>().FirstOrDefault()

@@ -37,22 +37,27 @@ public sealed class FrostbiteLightmaps : Component
 		public List<(int Lightmap, LightmapPlace Place)> Places { get; } = new();
 		readonly Dictionary<(int, LightmapPlace), int> _known = new();
 
-		/// <summary>Gives the renderers of a placed mesh its part of a lightmap, if it has one.</summary>
-		public void Light( GameObject go, LevelMesh mesh )
+		/// <summary>The place of a mesh's part of a lightmap in the list, added if it's not there yet; null if it has none.</summary>
+		public int? Reserve( LevelMesh mesh )
 		{
 			for ( int i = 0; i < Lightmaps.Count; i++ )
 			{
 				if ( Lightmaps[i].PlaceOf( mesh.Mesh, mesh.Transform ) is not { } part ) continue;
-				if ( !_known.TryGetValue( (i, part), out int place ) )
-				{
-					if ( Places.Count >= MostPlaces ) return;
-					_known[(i, part)] = place = Places.Count;
-					Places.Add( (i, part) );
-				}
-				var tint = new Color32( (byte)(place >> 16), (byte)(place >> 8), (byte)place );
-				foreach ( var renderer in go.Components.GetAll<ModelRenderer>( FindMode.EverythingInSelfAndDescendants ) ) renderer.Tint = tint;
-				return;
+				if ( _known.TryGetValue( (i, part), out int place ) ) return place;
+				if ( Places.Count >= MostPlaces ) return null;
+				_known[(i, part)] = place = Places.Count;
+				Places.Add( (i, part) );
+				return place;
 			}
+			return null;
+		}
+
+		/// <summary>Gives the renderers of a placed mesh its part of a lightmap, if it has one.</summary>
+		public void Light( GameObject go, LevelMesh mesh )
+		{
+			if ( Reserve( mesh ) is not { } place ) return;
+			var tint = new Color32( (byte)(place >> 16), (byte)(place >> 8), (byte)place );
+			foreach ( var renderer in go.Components.GetAll<ModelRenderer>( FindMode.EverythingInSelfAndDescendants ) ) renderer.Tint = tint;
 		}
 	}
 
@@ -64,6 +69,9 @@ public sealed class FrostbiteLightmaps : Component
 		var lightmaps = level.ReadLightmaps();
 		return Known[key] = lightmaps.Count > 0 ? new Level( mount, lightmaps ) : null;
 	}
+
+	/// <summary>The lightmaps a level was built with; null if it has none.</summary>
+	internal static Level Of( string key ) => key is not null && Known.TryGetValue( key, out var level ) ? level : null;
 
 	// frostbite_lightmap.hlsl's LightmapPlace.
 	[StructLayout( LayoutKind.Sequential )]

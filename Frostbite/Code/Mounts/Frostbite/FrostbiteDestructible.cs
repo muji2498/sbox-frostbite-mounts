@@ -243,9 +243,7 @@ public sealed class FrostbiteDestructible : Component, Component.IDamageable
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastState( string key, int piece, int state ) => Find( key )?.Break( piece, state );
-
-	void Break( int piece, int state ) => ReadingOnce( () => Enter( piece, state, true ) );
+	static void BroadcastState( string key, int piece, int state ) => FrostbiteStreaming.Tell( () => Find( key ), prop => prop.ReadingOnce( () => prop.Enter( piece, state, true ) ) );
 
 	void Enter( int piece, int state, bool effects )
 	{

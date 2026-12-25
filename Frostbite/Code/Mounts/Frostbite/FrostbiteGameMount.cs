@@ -37,6 +37,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		ReleaseGameContent();
 		FrostbiteModelLoader.Release( Ident );
 		LiveResources.Release( Ident );
+		FrostbiteLevelLoader.Release( Ident );
 		FrostbiteShaderPrograms.Release( Ident );
 		FrostbiteGroundCover.Release( Ident );
 		_text = null; _textLoaded = false;
@@ -156,6 +157,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		FrostbiteGlass.Release( Ident );
 		// A model that's yet to be collected has to be read again all the same: reading it is what lists its parts and glass.
 		LiveResources.Release( Ident );
+		FrostbiteLevelLoader.Release( Ident );
 		FrostbiteShaderPrograms.ReleaseListed( Ident );
 		FrostbiteGroundCover.Release( Ident );
 		FrostbiteMovie.Release( Ident );
@@ -170,6 +172,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		ReleaseGameContent();
 		FrostbiteModelLoader.Release( Ident );
 		LiveResources.Release( Ident );
+		FrostbiteLevelLoader.Release( Ident );
 		FrostbiteShaderPrograms.Release( Ident );
 		FrostbiteGroundCover.Release( Ident );
 		_text = null; _textLoaded = false;

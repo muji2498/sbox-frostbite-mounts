@@ -113,6 +113,18 @@ public sealed class FrostbiteLightmap : Component
 		catch ( Exception e ) { Log.Warning( $"Frostbite: couldn't apply the bake {Manifest}: {e.Message}" ); }
 	}
 
+	// The meshes the bake lit, by their keys.
+	Dictionary<int, FrostbiteBakeManifest.BakedModel> _models;
+
+	/// <summary>Gives a mesh its place in the bake, if it's lit from one and that has the mesh.</summary>
+	internal bool Light( FrostbiteBaked mesh )
+	{
+		if ( _models is null || mesh.Mesh < 0 || !_models.TryGetValue( mesh.Mesh, out var model ) ) return false;
+		if ( mesh.Components.Get<ModelRenderer>() is not { } renderer || renderer.Model?.Name != model.Model ) return false;
+		renderer.LightmapOffset = new Vector2( model.X, model.Y );
+		return true;
+	}
+
 	void Apply( FrostbiteBakeManifest bake )
 	{
 		if ( bake is null ) return;
@@ -126,15 +138,9 @@ public sealed class FrostbiteLightmap : Component
 		lightmap.Textures = new LightmapTextures( textures[0], textures[1], textures[2], textures[3] );
 
 		var baked = Scene.GetAllComponents<FrostbiteBaked>().ToList();
-		var meshes = baked.Where( b => b.Mesh >= 0 ).ToDictionary( b => b.Mesh );
-		int placed = 0, mismatched = 0;
-		foreach ( var model in bake.Models )
-		{
-			if ( !meshes.TryGetValue( model.Key, out var b ) || b.Components.Get<ModelRenderer>() is not { } renderer ) { mismatched++; continue; }
-			if ( renderer.Model?.Name != model.Model ) { mismatched++; continue; }
-			renderer.LightmapOffset = new Vector2( model.X, model.Y );
-			placed++;
-		}
+		_models = bake.Models.ToDictionary( m => m.Key );
+		int placed = baked.Count( Light );
+		int mismatched = _models.Count - placed - (Components.Get<FrostbiteStreaming>()?.Later.Count( _models.ContainsKey ) ?? 0);
 
 		// In a lightmapped scene what isn't lightmapped is lit from the probes, and a live light reaches neither. The sun keeps live shadows for what moves.
 		var lights = baked.Where( b => b.Light >= 0 ).ToDictionary( b => b.Light );

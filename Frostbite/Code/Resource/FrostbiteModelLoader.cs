@@ -47,18 +47,18 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 	// One of the parts of a mesh that a level places, to take its place along with the others: its panes stand there by themselves already.
 	internal static Model PlacedPart( FrostbiteGameMount mount, string mesh, int part, uint variation ) => Parts( mount, mesh, new[] { part }, false, true, variation, true, null );
 
-	// Such parts, read together so that they're there at once when they're asked for.
-	internal static void ReadPlacedParts( FrostbiteGameMount mount, string mesh, IEnumerable<int> parts, uint variation )
+	// Such parts, read together one by one as they're enumerated, so that they're there at once when they're asked for.
+	internal static IEnumerable<Model> PlacedParts( FrostbiteGameMount mount, string mesh, IEnumerable<int> parts, uint variation )
 	{
 		var shared = new SharedMesh();
-		foreach ( int part in parts ) Parts( mount, mesh, new[] { part }, false, true, variation, true, shared );
+		foreach ( int part in parts ) yield return Parts( mount, mesh, new[] { part }, false, true, variation, true, shared );
 	}
 
 	// Each of a composite mesh's first parts by itself, read together likewise.
-	internal static void ReadParts( FrostbiteGameMount mount, string mesh, int count )
+	internal static IEnumerable<Model> PartsOf( FrostbiteGameMount mount, string mesh, int count )
 	{
 		var shared = new SharedMesh();
-		for ( int part = 0; part < count; part++ ) Parts( mount, mesh, new[] { part }, false, false, 0, false, shared );
+		for ( int part = 0; part < count; part++ ) yield return Parts( mount, mesh, new[] { part }, false, false, 0, false, shared );
 	}
 
 	// What's been read of a mesh that several models are made of.

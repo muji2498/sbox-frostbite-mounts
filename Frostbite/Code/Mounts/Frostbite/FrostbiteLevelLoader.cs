@@ -61,8 +61,19 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 	{
 		var db = Host.Database ?? throw new InvalidOperationException( $"{Host.Title} isn't mounted" );
 		FrostbiteEffect.ClearCaches();
-		using var kept = db.KeepReads( levelName );
+		if ( SourceOf( Host, LevelKey ) is { } last ) last.TakeReads()?.Dispose();
 
+		var kept = db.KeepReads( levelName );
+		Source streams = null;
+		try { streams = Build( db ); }
+		finally { if ( streams is null ) kept.Dispose(); }
+		// The level goes on being read as it's played.
+		streams?.LeaveReads( kept );
+	}
+
+	// Gives what the rest of the level comes from if there's more of it to come.
+	Source Build( AssetDatabase db )
+	{
 		var timer = new Timings();
 		db.RunOnWorker( () => db.Formats.Materials.LoadShaders( db, levelName ) );
 		var level = LevelReader.Read( db, levelName, gameMode );
@@ -74,13 +85,22 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		db.Formats.Materials.LoadShaders( db, levelName );
 		timer.Mark( "shaders" );
 
+		// Played, only what stands around one of its spawn points is placed here: the rest comes in as they play.
+		var extents = ExtentsOf( db, level );
+		var starts = level.PlayerSpawns.Select( ToTransform ).ToList();
+		Vector3? start = starts.Count > 0 ? Game.Random.FromList( starts ).Position : null;
+		var first = Game.IsPlaying && start is { } from ? AtStart( level, extents, from ) : null;
+		bool IsFirst( LevelMesh mesh ) => first?.Contains( mesh.Mesh ) != false;
+		var source = Sources[LevelKey] = new Source( this, level, extents );
+		timer.Mark( "layout" );
+
 		// The sky and the terrain are read, and the meshes' buffers and textures decoded, on worker threads while the meshes load.
 		var environment = level.Environment;
 		if ( environment is not null ) db.RunOnWorker( () => FrostbiteSkyLight.ReadAhead( Host, environment ) );
 		using var skyAhead = db.ReadTexturesAhead( new[] { environment?.PanoramicTexture, environment?.PanoramicAlphaTexture, environment?.SkyGradientTexture }
 			.Where( texture => texture is not null && !Host.HasLoaded( texture ) ).Distinct().ToList(), db.AheadBudget );
 		if ( level.Terrain is not null ) FrostbiteTerrainLoader.ReadAhead( Host, levelName, db, level.Terrain );
-		using var ahead = db.ReadAhead( level.Meshes.Select( m => m.Mesh ).Distinct().ToList(), Host.HasLoaded, db.AheadBudget );
+		using var ahead = db.ReadAhead( level.Meshes.Where( IsFirst ).Select( m => m.Mesh ).Distinct().ToList(), Host.HasLoaded, db.AheadBudget );
 
 		var root = new GameObject( true, FileName( levelName ) );
 		var navMesh = root.Components.Create<FrostbiteNavMeshDefer>();
@@ -104,9 +124,6 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		var programs = root.Components.Create<FrostbiteShaderPrograms>();
 		programs.Mount = Host.Ident;
 		programs.Luminance = level.Environment?.LuminanceToScene ?? 1;
-		int placed = 0, missing = 0, unplayed = 0, ladders = 0;
-		// What stands well outside where it's played needs nothing to collide with.
-		var playArea = new PlayArea( LevelCombatAreas.Read( db, levelName ) );
 		if ( level.Logic.Count > 0 )
 		{
 			var logic = root.Components.Create<FrostbiteLogic>();
@@ -116,7 +133,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 
 			root.Components.Create<FrostbiteEventMenu>().EventsTitle = Conventions.LevelEventsTitle;
 		}
-		var bakeArea = level.PlayerSpawns.Any() ? BBox.FromPoints( level.PlayerSpawns.Select( s => ToTransform( s ).Position ) ).Grow( 2000 ) : default;
+		var bakeArea = starts.Count > 0 ? BBox.FromPoints( starts.Select( s => s.Position ) ).Grow( 2000 ) : default;
 		var lightmap = root.Components.Create<FrostbiteLightmap>();
 		lightmap.Manifest = $"{FrostbiteLightmap.FolderOf( Host.Ident, levelName, gameMode )}/bake.json";
 		lightmap.Area = bakeArea;
@@ -149,6 +166,8 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		}
 
 		var lightmaps = AddBakedLight( root, level );
+		// Each mesh has its place among the lightmapped before play starts, whenever it comes in.
+		foreach ( var mesh in level.Meshes ) lightmaps?.Reserve( mesh );
 		timer.Mark( "baked light" );
 
 		FrostbiteDestructible.Register( LevelKey, level.Destructibles );
@@ -158,143 +177,56 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		AddAutomaticDoors( root, level, movers );
 		AddButtons( root, level );
 		AddCapturePoints( root, level, movers, levelName );
-		FrostbiteProps props = null;
 		var colliders = root.Components.Create<FrostbiteColliders>();
 		var wind = root.Components.Create<FrostbiteWind>();
 		wind.Direction = level.Environment?.WindDirection ?? 0;
 		wind.Strength = level.Environment?.WindStrength ?? 0;
 
-		var waiting = level.Meshes.Select( ( m, i ) => (Mesh: m, Index: i) ).GroupBy( x => x.Mesh.Mesh ).ToDictionary( g => g.Key );
+		var placement = new Placement
+		{
+			Root = root,
+			Level = level,
+			PlayArea = new PlayArea( LevelCombatAreas.Read( db, levelName ) ),
+			BakeArea = bakeArea,
+			Poses = movers,
+			Doors = doors,
+			Colliders = colliders,
+			Lightmaps = lightmaps,
+		};
+		var waiting = Enumerable.Range( 0, level.Meshes.Count ).Where( i => IsFirst( level.Meshes[i] ) ).GroupBy( i => level.Meshes[i].Mesh ).ToDictionary( g => g.Key, g => g.ToList() );
 		while ( waiting.Count > 0 )
 		{
-			if ( !waiting.Remove( ahead.Take() ?? waiting.Keys.First(), out var group ) ) continue;
-			long t = System.Diagnostics.Stopwatch.GetTimestamp();
-			// A piece played in place plays the animation set its level names.
-			int played = group.Select( x => x.Mesh.Animation ).FirstOrDefault( a => a >= 0 && a < level.Animations.Count && level.Animations[a].Set is not null, -1 );
-			if ( played >= 0 )
-				FrostbiteModelLoader.PieceSets[(Host.Ident, group.Key)] = level.Animations[played].Set;
-			// Placing it can take more models of it.
-			FrostbiteModelLoader.Keep( Host.Ident, group.Key );
-			var model = Model.Load( $"mount://{Host.Ident}/{group.Key}.vmdl" );
-			LoadProfile.Add( "Model.Load", t );
-			if ( model is null || model.IsError )
-			{
-				if ( !FrostbiteModelLoader.IsUndrawn( Host.Database, group.Key ) ) missing++;
-				continue;
-			}
-			t = System.Diagnostics.Stopwatch.GetTimestamp();
-
-			var parent = new GameObject( root, true, FileName( group.Key ) );
-			foreach ( var (mesh, index) in group )
-			{
-				uint variation = VariationOf( group.Key, mesh );
-				// A small screen stays part of the level: players who join get props as their mesh is.
-				bool screen = variation != 0 && Host.Database.Formats.Materials.ShowsMovie( Host.Database, group.Key, variation );
-				if ( !screen && IsProp( mesh, model, group.Key ) && playArea.Reaches( model.Bounds.Transform( ToTransform( mesh.Transform ) ) ) )
-				{
-					props ??= root.Components.Create<FrostbiteProps>();
-					props.Entries.Add( new() { Model = $"mount://{Host.Ident}/{group.Key}.vmdl", Transform = ToTransform( mesh.Transform ), Loose = mesh.Loose, Glow = GlowOf( group.Key, mesh.Variation ) } );
-					placed++;
-					continue;
-				}
-				// A part that moves goes under its pose, its collider moving with it.
-				bool moves = mesh.Mover >= 0;
-				var go = new GameObject( moves ? movers[mesh.Mover] : parent, true, moves ? FileName( group.Key ) : null );
-				go.WorldTransform = ToTransform( mesh.Transform );
-				NoteFixture( go, mesh, model, variation );
-				if ( mesh.Animation >= 0 )
-				{
-					var skinned = go.AddComponent<SkinnedModelRenderer>();
-					skinned.Model = FrostbiteModelLoader.Variation( Host, group.Key, variation ) ?? model;
-					skinned.UseAnimGraph = false;
-					var animated = go.AddComponent<FrostbiteAnimated>();
-					animated.Driver = level.Animations[mesh.Animation].Driver;
-					animated.Animation = mesh.Animation;
-					animated.Loops = level.Animations[mesh.Animation] is { AutoStart: true, Looping: true };
-				}
-				// Whole, without the parts it only shows once hit.
-				else if ( mesh.Destructible >= 0
-					&& AddDestructible( go, mesh.Destructible, group.Key, variation, index, moves || playArea.Reaches( model.Bounds.Transform( go.WorldTransform ) ), moves ) )
-				{
-					if ( mesh.ShaderValues is { Length: > 0 } ) AddShaderValues( go, go.Components.Get<ModelRenderer>(), level, group.Key, mesh.ShaderValues, mesh.Variation );
-					else if ( variation == 0 && GlowOf( group.Key, mesh.Variation ) is { } glow ) go.AddComponent<FrostbiteGlow>().Color = glow;
-				}
-				else
-				{
-					var renderer = go.AddComponent<ModelRenderer>();
-					renderer.Model = FrostbiteModelLoader.Variation( Host, group.Key, variation ) ?? model;
-					var glass = FrostbiteModelLoader.VariationName( group.Key, variation );
-					if ( FrostbiteGlass.Panes.ContainsKey( (Host.Ident, glass) ) )
-					{
-						var windows = go.Components.Create<FrostbiteWindows>( false );
-						windows.Mount = Host.Ident;
-						windows.Mesh = glass;
-						windows.Key = $"{LevelKey}#{index}";
-						windows.Moves = moves;
-						windows.Enabled = true;
-						windows.Build();
-					}
-					if ( mesh.Structure >= 0 && !moves ) AddStructure( go, mesh.Structure, level.Structures[mesh.Structure], group.Key, variation, index );
-					if ( mesh.ShaderValues is { Length: > 0 } && AddShaderValues( go, renderer, level, group.Key, mesh.ShaderValues, mesh.Variation ) )
-					{
-						if ( mesh.Ladder ) { AddLadder( go, model, !moves ); ladders++; }
-						lightmaps?.Light( go, mesh );
-						placed++;
-						continue;
-					}
-					if ( variation == 0 && mesh.ShaderValues is not { Length: > 0 } && GlowOf( group.Key, mesh.Variation ) is { } glow ) go.AddComponent<FrostbiteGlow>().Color = glow;
-					bool boat = !moves && IsBoat( group.Key );
-					// A collider nothing switches comes in once the level plays; see FrostbiteColliders.
-					bool later = !moves && !boat && mesh.Explosive < 0 && mesh.Enabled < 0 && mesh.Visible < 0 && mesh.Breakable < 0;
-					if ( moves || boat || playArea.Reaches( model.Bounds.Transform( go.WorldTransform ) ) )
-						AddCollider( go, model, group.Key, !moves && !boat, later ? colliders.Later : null );
-					else unplayed++;
-					if ( boat ) go.AddComponent<FrostbiteFloating>();
-				}
-				lightmaps?.Light( go, mesh );
-				if ( mesh.Ladder ) { AddLadder( go, model, !moves ); ladders++; }
-				if ( mesh.Explosive >= 0 ) AddExplosive( go, level.Explosives[mesh.Explosive], index );
-				if ( moves && level.Movers[mesh.Mover].Door is >= 0 and var door ) go.AddComponent<FrostbiteDoorHandle>().Door = doors[door];
-				if ( mesh.Enabled >= 0 || mesh.Visible >= 0 )
-				{
-					var switched = go.AddComponent<FrostbiteSwitched>();
-					switched.Enabled = mesh.Enabled;
-					switched.Visible = mesh.Visible;
-				}
-				// A big mesh in the play area that never moves, changes or goes is lightmapped.
-				if ( !moves && mesh.Animation < 0 && mesh.Enabled < 0 && mesh.Visible < 0 && mesh.Breakable < 0 && mesh.Explosive < 0 && !IsBoat( group.Key )
-					&& model.Bounds.Size.Length * go.WorldScale.x >= FrostbiteLightmap.SmallestBaked && bakeArea.Overlaps( model.Bounds.Transform( go.WorldTransform ) ) )
-				{
-					go.Flags |= GameObjectFlags.Static;
-					go.AddComponent<FrostbiteBaked>().Mesh = index;
-				}
-				if ( mesh.Breakable >= 0 )
-				{
-					var data = level.Breakables[mesh.Breakable];
-					var breakable = go.AddComponent<FrostbiteBreakable>();
-					breakable.Key = $"{LevelKey}%{mesh.Breakable}";
-					breakable.Index = mesh.Breakable;
-					breakable.Health = MathF.Max( data.Health, 1 );
-					breakable.Node = data.Node;
-					breakable.Event = data.Event;
-				}
-				placed++;
-			}
-			LoadProfile.Add( "game objects", t );
+			var name = ahead.Take() ?? waiting.Keys.First();
+			if ( !waiting.Remove( name, out var indexes ) || LoadMesh( placement, name ) is not { } model ) continue;
+			var parent = FolderFor( placement, name );
+			foreach ( int index in indexes ) PlaceMesh( placement, index, model, parent );
 		}
 		FrostbiteModelLoader.Keep( Host.Ident, null );
 		Log.Info( $"{Host.Title} {levelName} meshes: {LoadProfile.Take()}" );
-		if ( playArea.Known ) Log.Info( $"{Host.Title} {levelName}: {unplayed} meshes outside the play area ({playArea.Count} combat areas) left without colliders" );
+		if ( placement.PlayArea.Known ) Log.Info( $"{Host.Title} {levelName}: {placement.Unplayed} meshes outside the play area ({placement.PlayArea.Count} combat areas) left without colliders" );
 
-		AddFixtures();
+		FrostbiteStreaming streaming = null;
+		if ( first is not null )
+		{
+			streaming = root.Components.Create<FrostbiteStreaming>();
+			streaming.Mount = Host.Ident;
+			streaming.Level = levelName;
+			streaming.Mode = gameMode;
+			streaming.Key = LevelKey;
+			streaming.Start = start.Value;
+			streaming.Later = Enumerable.Range( 0, level.Meshes.Count ).Where( i => !IsFirst( level.Meshes[i] ) ).ToList();
+		}
+		else foreach ( var _ in ReadyBuildings( root, level, true ) ) { }
 		timer.Mark( "meshes" );
 
 		var spawns = new GameObject( root, true, "Spawn Points" );
 		int spawnCount = 0;
-		foreach ( var spawn in level.PlayerSpawns )
+		foreach ( var t in starts )
 		{
-			var t = ToTransform( spawn );
-			var go = new GameObject( spawns, true, "Spawn" );
+			// Nobody starts where the level is still to come in.
+			bool there = streaming is null || t.Position.Distance( start.Value ) <= StartReach;
+			var go = new GameObject( spawns, there, "Spawn" );
+			if ( !there ) streaming.Spawns.Add( go );
 			go.WorldPosition = t.Position + Vector3.Up * 8;
 			go.WorldRotation = Rotation.FromYaw( t.Rotation.Yaw() );
 			go.AddComponent<SpawnPoint>();
@@ -351,7 +283,8 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		}
 		AddEffects( root, level );
 		AddWater( root, level );
-		Log.Info( $"{Host.Title}: built {levelName}" + (level.GameMode is null ? "" : $" for {level.GameMode}") + $" - {placed} meshes, {ladders} ladders, {spawnCount} spawn points" + (terrain ? ", terrain" : "") + (missing > 0 ? $", {missing} models failed to load" : "") + $" ({timer})" );
+		Log.Info( $"{Host.Title}: built {levelName}" + (level.GameMode is null ? "" : $" for {level.GameMode}") + $" - {placement.Placed} meshes, {placement.Ladders} ladders, {spawnCount} spawn points" + (terrain ? ", terrain" : "") + (streaming is { Later.Count: > 0 } ? $", {streaming.Later.Count} meshes to come" : "") + (placement.Missing > 0 ? $", {placement.Missing} models failed to load" : "") + $" ({timer})" );
+		return streaming is null ? null : source;
 	}
 
 	// The parts of prefabs that sequences move, each a FrostbiteMover where its prefab stands.
@@ -371,7 +304,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			var mover = go.AddComponent<FrostbiteMover>();
 			mover.Pose = pose;
 			mover.Shootable = data.Shootable;
-			mover.Key = $"{LevelKey}#{i}";
+			mover.Key = MoverKey( i );
 			if ( data.EngineSound is { } engine ) mover.EngineSound = $"mount://{Host.Ident}/{FrostbiteAmbienceLoader.PathOf( engine, true )}";
 			mover.Clips = data.Clips.Select( FrostbiteMover.Clip.From ).ToList();
 			poses[i] = pose;
@@ -461,7 +394,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			var go = new GameObject( folder, true, "Door" );
 			go.WorldPosition = FrostbiteModelLoader.ConvertPosition( data.Handle );
 			var door = go.AddComponent<FrostbiteDoor>();
-			door.Key = $"{LevelKey}!{i}";
+			door.Key = DoorKey( i );
 			door.Open = data.StartsOpen;
 			door.OpenSound = Sound( data.OpenSound );
 			door.CloseSound = Sound( data.CloseSound );
@@ -506,8 +439,8 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 	// A small model with health left without shapes (its hull failed to build) collides with a box of its bounds, as a prop does.
 	// Any other model without shapes has none on purpose: a shadow shell's box would seal the rooms beneath it, a window's
 	// panes collide on their own, and foliage's leaves are walked through. What the game has things pass through collides with nothing, whatever its model has.
-	// Built disabled, to be turned on later, where given a list.
-	void AddCollider( GameObject go, Model model, string mesh, bool isStatic, List<Collider> later = null )
+	// Built disabled where it's given what turns it on later.
+	void AddCollider( GameObject go, Model model, string mesh, bool isStatic, FrostbiteColliders later = null )
 	{
 		if ( Host.Database is not { } db || db.Formats.Collision?.IsPassedThrough( db, mesh ) == true ) return;
 		if ( (model.Physics?.Parts?.Sum( p => p.Hulls.Count() + p.Meshes.Count() + p.Spheres.Count() + p.Capsules.Count() ) ?? 0) > 0 )

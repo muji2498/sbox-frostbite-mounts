@@ -29,6 +29,16 @@ public sealed class FrostbiteColliders : Component
 	/// <summary>True once the level's colliders are all in, or where it has none waiting.</summary>
 	public static bool Ready( Scene scene ) => scene?.GetAllComponents<FrostbiteColliders>().All( c => c.Done ) ?? true;
 
+	/// <summary>Takes in a disabled collider to turn on, whether the level is playing already or not.</summary>
+	internal void Add( Collider collider )
+	{
+		Later.Add( collider );
+		_pending?.Add( (collider, BoundsOf( collider )) );
+	}
+
+	// More of the level is still coming in, with colliders of its own.
+	bool Streaming => Components.Get<FrostbiteStreaming>() is { Done: false };
+
 	List<(Collider Collider, BBox Bounds)> _pending;
 	float _sortedAt = -1;
 
@@ -39,7 +49,7 @@ public sealed class FrostbiteColliders : Component
 	{
 		foreach ( var c in First ) if ( c.IsValid() ) c.Enabled = true;
 		_pending = Later.Where( c => c.IsValid() && !c.Enabled ).Select( c => (c, BoundsOf( c )) ).ToList();
-		Done = _pending.Count == 0;
+		Done = _pending.Count == 0 && !Streaming;
 	}
 
 	protected override void OnUpdate()
@@ -65,7 +75,7 @@ public sealed class FrostbiteColliders : Component
 		double budget = Math.Max( FrameBudget, RealTime.Delta * 1000 * SlowFrameShare );
 		while ( _pending.Count > 0 && clock.Elapsed.TotalMilliseconds < budget ) TurnOn( _pending.Count - 1 );
 
-		if ( _pending.Count == 0 )
+		if ( _pending.Count == 0 && !Streaming )
 		{
 			Done = true;
 			if ( Scene.NavMesh is { IsEnabled: true } navMesh ) navMesh.SetDirty();

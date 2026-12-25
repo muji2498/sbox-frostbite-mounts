@@ -127,7 +127,7 @@ public sealed class FrostbiteExplosive : Component, Component.IDamageable
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastIgnite( string key ) => Find( key )?.Ignite();
+	static void BroadcastIgnite( string key ) => FrostbiteStreaming.Tell( () => Find( key ), prop => prop.Ignite() );
 
 	void Ignite()
 	{
@@ -152,7 +152,7 @@ public sealed class FrostbiteExplosive : Component, Component.IDamageable
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastExplode( string key, float respawn ) => Find( key )?.Explode( respawn );
+	static void BroadcastExplode( string key, float respawn ) => FrostbiteStreaming.Tell( () => Find( key ), prop => prop.Explode( respawn ) );
 
 	void Explode( float respawn )
 	{
