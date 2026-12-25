@@ -56,11 +56,14 @@ public static class Fb2017GBuffer
 	/// Reads a pass blended into the G-buffer (four targets, its coverage in their alphas): a decal, or a stain that
 	/// only multiplies the albedo under it. Null, with why, for any other.
 	/// </summary>
-	public static GBufferTargets ReadDecal( Sm4Expressions e, out string why )
+	public static GBufferTargets ReadDecal( Sm4Expressions e, out string why ) => ReadDecal( e, 4, out why );
+
+	/// <summary>The same, of a G-buffer whose decals write only so many of its targets.</summary>
+	internal static GBufferTargets ReadDecal( Sm4Expressions e, int count, out string why )
 	{
 		why = null;
 		int targets = e.Shader.Outputs.Count( o => o.Name == "SV_Target" );
-		if ( targets != 4 ) { why = $"{targets} targets"; return null; }
+		if ( targets != count ) { why = $"{targets} targets"; return null; }
 		int coverage = e.Outputs[1][3];
 		if ( e.IsConst( coverage ) ) { why = "blended by nothing"; return null; }
 		int At( int root, int value ) => e.Replace( root, id => id == coverage ? value : null );
@@ -139,7 +142,7 @@ public static class Fb2017GBuffer
 
 	// The normal a shader picked its face by, where that's among its own expressions: the same as the one decoded, for
 	// far less work. Its components are what the face is picked by the magnitudes of.
-	static int[] Encoded( Sm4Expressions e, int[] decoded, int u, int face )
+	internal static int[] Encoded( Sm4Expressions e, int[] decoded, int u, int face )
 	{
 		var parts = e.Reach( new[] { u, face } ).Where( x => e.Nodes[x].Op == ScalarOp.Abs ).Select( x => e.Nodes[x].A ).Distinct().ToList();
 		if ( parts.Count is < 3 or > 8 ) return null;

@@ -5,6 +5,14 @@ using System.Linq;
 namespace Frostbite.Levels;
 
 /// <summary>
+/// What the generations' streaming trees differ in.
+/// </summary>
+/// <param name="MaskRootAt">Where the root of the masks is in their tree.</param>
+/// <param name="CoverageLevelsAt">Where that tree says at how many levels each mask lists the squares it covers; -1 where each says how long its list is.</param>
+/// <param name="ColorFormat">What the colour over the ground says it's stored as when it's DXT1.</param>
+public sealed record TerrainTreeLayout( int MaskRootAt = 52, int CoverageLevelsAt = -1, int ColorFormat = 0 );
+
+/// <summary>
 /// A terrain's streaming tree: the quadtrees of its heights, of the masks its layers are painted by and of the colour laid over them.
 /// Some tiles' samples are in the tree itself, the rest in chunks.
 /// </summary>
@@ -66,11 +74,11 @@ sealed class TerrainTree
 	const int WidthAt = 0, ScaleAt = 16, MinMaxDepthAt = 33, OccluderDepthAt = 37, DensityWidthAt = 41, BorderAt = 73, RootAt = 77;
 
 	// And in the mask and colour trees.
-	const int MaskAreaAt = 24, MaskRootAt = 52, ColorBorderAt = 4, ColorAreaAt = 20, ColorFormatAt = 36, ColorRootAt = 52;
+	const int MaskAreaAt = 24, ColorBorderAt = 4, ColorAreaAt = 20, ColorFormatAt = 36, ColorRootAt = 52;
 
 	readonly AssetDatabase _db;
 	readonly byte[] _tree;
-	readonly int _minMaxBytes, _tileBytes;
+	readonly int _minMaxBytes, _tileBytes, _coverageBytes = -1;
 	int _at;
 	(Guid Id, byte[] Data) _chunk;
 
@@ -122,10 +130,12 @@ sealed class TerrainTree
 			MaskWidth = Int( masks );
 			MasksPerSide = Int( masks + 4 );
 			MaskArea = Area( masks + MaskAreaAt );
-			_at = masks + MaskRootAt;
+			var layout = db.Formats.TerrainTree;
+			if ( layout.CoverageLevelsAt >= 0 ) _coverageBytes = (Enumerable.Range( 0, Int( masks + layout.CoverageLevelsAt ) ).Sum( level => 1 << (2 * level) ) + 7) / 8;
+			_at = masks + layout.MaskRootAt;
 			Masks = ReadMasks( 0, 0, 0 );
 		}
-		if ( colors >= 0 && Int( colors + ColorFormatAt ) == 0 )
+		if ( colors >= 0 && Int( colors + ColorFormatAt ) == db.Formats.TerrainTree.ColorFormat )
 		{
 			ColorWidth = Int( colors );
 			ColorBorder = Int( colors + ColorBorderAt );
@@ -197,7 +207,7 @@ sealed class TerrainTree
 			bool finest = NextFlag(), full = NextFlag();
 			tile.Masks[i] = new Mask( layer, across - x * MasksPerSide, along - z * MasksPerSide, finest, full, full ? -1 : samples );
 			if ( !full ) samples += MaskWidth * MaskWidth;
-			_at += 2 + BitConverter.ToUInt16( _tree, _at ); // which squares it covers at each level
+			_at += _coverageBytes >= 0 ? _coverageBytes : 2 + BitConverter.ToUInt16( _tree, _at ); // which squares it covers at each level
 		}
 		if ( NextFlag() )
 		{

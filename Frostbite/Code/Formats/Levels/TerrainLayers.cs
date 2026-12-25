@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Text;
 using Frostbite.Dxbc;
 
 namespace Frostbite.Levels;
@@ -44,10 +42,10 @@ public sealed class TerrainLayers
 	public static TerrainLayers Read( AssetDatabase db, string terrainName, string levelName )
 	{
 		var terrain = db.GetPartition( terrainName )?.Root;
-		if ( db.Formats.Materials is not { ReadsShaderGraphs: true } materials || terrain?["TerrainLayerCombinationsResource"] is not ulong rid || !db.ResByRid.TryGetValue( rid, out var res ) ) return null;
+		if ( db.Formats.Materials is not { ReadsShaderGraphs: true } materials || db.Formats.TerrainCombinations is not { } combinations || terrain?["TerrainLayerCombinationsResource"] is not ulong rid || !db.ResByRid.TryGetValue( rid, out var res ) ) return null;
 		materials.LoadShaders( db, levelName );
 
-		var passes = Combinations( db.GetResData( res ) )
+		var passes = combinations.Read( db.GetResData( res ), out _ )
 			.Select( c => (c.Near, Pass: materials.TerrainPass( db, c.Shader, c.Near ) is { } pass ? TerrainLayerPass.Read( pass, c.Layers, c.Masks, out _ ) : null) )
 			.Where( p => p.Pass is not null ).ToList();
 		var far = Looks( passes.Where( p => !p.Near ).Select( p => p.Pass ), false );
@@ -61,55 +59,6 @@ public sealed class TerrainLayers
 			result.Layers.Add( new Layer( index, look, reach > 0 ? close : null, reach, close is null ? null : SmoothnessOf( close ) ) );
 		}
 		return result.Layers.Count > 0 ? result : null;
-	}
-
-	/// <summary>The shaders a terrain's layer combinations resource names, each once.</summary>
-	public static List<Combination> Combinations( byte[] data ) => Combinations( data, out _ );
-
-	/// <summary>The same, with those for what grows on each set of layers.</summary>
-	public static List<Combination> Combinations( byte[] data, out List<Growth> growths )
-	{
-		using var reader = new BinaryReader( new MemoryStream( data ) );
-		string Text()
-		{
-			var text = new StringBuilder();
-			for ( byte c; (c = reader.ReadByte()) != 0; ) text.Append( (char)c );
-			return text.ToString();
-		}
-		byte[] Bytes() => reader.ReadBytes( reader.ReadInt32() );
-
-		growths = new();
-		var grown = new HashSet<string>();
-		var found = new Dictionary<string, Combination>();
-		Text(); // the shader for ground without layers
-		reader.ReadByte(); // whether it can be blown up
-		for ( int sets = reader.ReadInt32(); sets > 0; sets-- )
-		{
-			var layers = Bytes();
-			int count = reader.ReadInt32();
-			reader.ReadByte(); // the last level its masks are made at
-			for ( ; count > 0; count-- )
-			{
-				var (masks, outputs, shader) = (Bytes(), Bytes(), Text());
-				reader.ReadByte(); // level
-				if ( shader.Length > 0 && grown.Add( shader ) ) growths.Add( new Growth( shader, layers, masks, outputs ) );
-			}
-			for ( count = reader.ReadInt32(); count > 0; count-- )
-			{
-				reader.ReadInt32(); // whether it draws them all, the first of them or more over those
-				var masks = Bytes();
-				var shader = Text();
-				found.TryAdd( shader, new Combination( shader, masks, false ) );
-			}
-			for ( count = reader.ReadInt32(); count > 0; count-- )
-			{
-				var masks = Bytes();
-				var shader = Text();
-				reader.ReadInt16(); // its level, and how many of its layers it draws without the far look
-				found.TryAdd( shader, new Combination( shader, masks, true ) );
-			}
-		}
-		return found.Values.ToList();
 	}
 
 	// Places looks are compared at, and the far look a near one is laid over there.
@@ -231,4 +180,10 @@ public sealed class TerrainLayers
 			if ( Places.Any( p => Shows( p, at - Step, smoothness ) ) ) return at;
 		return 0;
 	}
+}
+
+public interface ITerrainCombinationReader
+{
+	// The shaders a terrain's layer combinations resource names, each once, and those for what grows on each set of layers.
+	List<TerrainLayers.Combination> Read( byte[] data, out List<TerrainLayers.Growth> growths );
 }

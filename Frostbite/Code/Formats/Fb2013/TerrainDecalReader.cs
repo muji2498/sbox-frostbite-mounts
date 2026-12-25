@@ -11,8 +11,14 @@ namespace Frostbite.Fb2013;
 /// A terrain's decals as this generation keeps them, in a resource beside the terrain: three sets of blocks, each block the
 /// triangles one shader draws. Based on Rime's terrain decal reader.
 /// </summary>
-public sealed class TerrainDecalReader : ITerrainDecalReader
+public class TerrainDecalReader : ITerrainDecalReader
 {
+	// How many more shaders a block names than the three read here.
+	protected virtual int MoreShaders => 0;
+
+	// Whether the places of the water's vertices are whole floats, as the others' are.
+	protected virtual bool WaterInFull => false;
+
 	const uint ResType = 0x15E1F32E;
 
 	// What the elements of its vertices are stored as (DXGI's formats), in the order their semantics are numbered in, and
@@ -26,6 +32,7 @@ public sealed class TerrainDecalReader : ITerrainDecalReader
 		(new[] { Float2, Half4, Half4, Float2, Half4 }, Uses( Framed, true )),
 		(new[] { Float3, Half4, Half4, Float2, Half4 }, Uses( Framed, false )),
 		(new[] { Half4, Half4, Half4, Half2, Half4 }, Uses( Framed, false )),
+		(new[] { Float3, Half4, Half4, Half2, Half4 }, Uses( Framed, false )),
 	};
 
 	static Dictionary<(int, int), (VertexUse, int)> Uses( VertexUse[] elements, bool flat )
@@ -66,7 +73,7 @@ public sealed class TerrainDecalReader : ITerrainDecalReader
 
 	sealed record Block( string Shader, string Scatter, int FirstIndex, int Triangles, int VerticesAt, int VertexBytes, bool HasFrame );
 
-	static List<TerrainDecal> ReadSet( DataReader data, Set set )
+	List<TerrainDecal> ReadSet( DataReader data, Set set )
 	{
 		var decals = new List<TerrainDecal>();
 		int count = data.ReadInt32();
@@ -77,6 +84,7 @@ public sealed class TerrainDecalReader : ITerrainDecalReader
 			var shader = data.ReadNullTerminatedString();
 			data.ReadNullTerminatedString(); // the shader that only lays down its depth
 			var scatter = data.ReadNullTerminatedString();
+			for ( int more = 0; more < MoreShaders; more++ ) data.ReadNullTerminatedString();
 			int firstIndex = data.ReadInt32(), triangles = data.ReadInt32();
 			// Its bounds, those of the squares of the ground it's in, and how far it's drawn.
 			data.Position += 13 * sizeof( float );
@@ -98,22 +106,25 @@ public sealed class TerrainDecalReader : ITerrainDecalReader
 		return decals;
 	}
 
-	static int Stride( Set set, bool frame ) => set switch { Set.Water => 36, Set.Near => frame ? 44 : 28, _ => frame ? 40 : 24 };
+	int Stride( Set set, bool frame ) => set switch { Set.Water => WaterInFull ? 40 : 36, Set.Near => frame ? 44 : 28, _ => frame ? 40 : 24 };
 
-	static TerrainDecalVertex ReadVertex( byte[] data, int at, Set set, bool frame )
+	TerrainDecalVertex ReadVertex( byte[] data, int at, Set set, bool frame )
 	{
 		float Single( int o ) => BitConverter.ToSingle( data, at + o );
 		float Half( int o ) => DataReader.HalfToFloat( BitConverter.ToUInt16( data, at + o ) );
 		Vector3 Halves( int o ) => new( Half( o ), Half( o + 2 ), Half( o + 4 ) );
 		Vector4 Mask( int o ) => new( Half( o ), Half( o + 2 ), Half( o + 4 ), Half( o + 6 ) );
 
+		Vector3 Singles() => new( Single( 0 ), Single( 4 ), Single( 8 ) );
+
 		var up = new Vector3( 0, 1, 0 );
 		var along = new Vector3( 1, 0, 0 );
 		return set switch
 		{
+			Set.Water when WaterInFull => new( Singles(), Halves( 12 ), Halves( 20 ), new( Half( 28 ), Half( 30 ) ), Mask( 32 ) ),
 			Set.Water => new( Halves( 0 ), Halves( 8 ), Halves( 16 ), new( Half( 24 ), Half( 26 ) ), Mask( 28 ) ),
-			Set.Near when frame => new( new( Single( 0 ), Single( 4 ), Single( 8 ) ), Halves( 12 ), Halves( 20 ), new( Single( 28 ), Single( 32 ) ), Mask( 36 ) ),
-			Set.Near => new( new( Single( 0 ), Single( 4 ), Single( 8 ) ), up, along, new( Single( 12 ), Single( 16 ) ), Mask( 20 ) ),
+			Set.Near when frame => new( Singles(), Halves( 12 ), Halves( 20 ), new( Single( 28 ), Single( 32 ) ), Mask( 36 ) ),
+			Set.Near => new( Singles(), up, along, new( Single( 12 ), Single( 16 ) ), Mask( 20 ) ),
 			_ when frame => new( new( Single( 0 ), 0, Single( 4 ) ), Halves( 8 ), Halves( 16 ), new( Single( 24 ), Single( 28 ) ), Mask( 32 ) ),
 			_ => new( new( Single( 0 ), 0, Single( 4 ) ), up, along, new( Single( 8 ), Single( 12 ) ), Mask( 16 ) ),
 		};

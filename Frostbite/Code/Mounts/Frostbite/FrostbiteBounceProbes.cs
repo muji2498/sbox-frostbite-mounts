@@ -34,12 +34,10 @@ public sealed class FrostbiteBounceProbes : Component
 	[Property] public BBox Area { get; set; }
 
 	/// <summary>
-	/// The sky's panorama, from the zenith at its top to the horizon at PanoramaRows' end: what a ray that gets out sees,
-	/// by how high it looks, in place of the sun's sky colour. Unset, the sky is the sun's sky colour all round.
+	/// The sky's light at even steps of elevation from the zenith to the horizon: what a ray that gets out sees, by how high it
+	/// looks, in place of the sun's sky colour. Unset, the sky is the sun's sky colour all round.
 	/// </summary>
-	[Property] public Texture Panorama { get; set; }
-	[Property] public Vector2 PanoramaRows { get; set; } = new( 0, 1 );
-	[Property] public float PanoramaBrightness { get; set; } = 1;
+	[Property] public List<Vector3> SkyRows { get; set; }
 
 	// Inches between probes across, and up.
 	const float Spacing = 200;
@@ -130,7 +128,7 @@ public sealed class FrostbiteBounceProbes : Component
 		var sunColor = sun is null ? Vector3.Zero : new Vector3( sun.LightColor.r, sun.LightColor.g, sun.LightColor.b );
 		var toSun = sun is null ? Vector3.Up : -sun.WorldRotation.Forward;
 		var sky = sun is null ? new Vector3( 0.2f ) : new Vector3( sun.SkyColor.r, sun.SkyColor.g, sun.SkyColor.b );
-		var skyRows = Panorama is { IsValid: true } ? FrostbiteSkyLight.ReadRows( Panorama, PanoramaRows, PanoramaBrightness ) : null;
+		var skyRows = SkyRows is { Count: > 0 } ? SkyRows.ToArray() : null;
 		if ( skyRows is not null ) sky = FrostbiteSkyLight.Irradiance( skyRows );
 
 		var started = Stopwatch.StartNew();

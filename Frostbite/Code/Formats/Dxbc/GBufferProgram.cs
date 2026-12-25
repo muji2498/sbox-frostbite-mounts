@@ -321,8 +321,8 @@ public sealed class GBufferProgram : IPixelProgram
 			break;
 		}
 
-		// The UVs: what texture reads are made of (the world position aside).
-		var coordinates = e.Reach( reached.Where( x => e.Nodes[x].Reads ).SelectMany( x => new[] { e.Nodes[x].A, e.Nodes[x].B } ) );
+		// The UVs: what texture reads are made of (the world position aside). A cube map is read by a direction.
+		var coordinates = e.Reach( reached.Where( x => e.Nodes[x].Reads && !e.Shader.Cubes.Contains( e.Nodes[x].Register ) ).SelectMany( x => new[] { e.Nodes[x].A, e.Nodes[x].B } ) );
 		var uvInputs = coordinates.Select( x => e.Nodes[x] ).Where( n => n.Op == ScalarOp.Input && n.Register >= 0 && n.Register != world )
 			.Select( n => (n.Register, n.Channel) ).Distinct().ToList();
 		// With no camera to find it by, the first three-component input is the world position when its texture reads
@@ -336,7 +336,7 @@ public sealed class GBufferProgram : IPixelProgram
 		if ( world >= 0 ) for ( int c = 0; c < 3; c++ ) result[(world, c)] = ScalarProgram.World + c;
 		var uvNames = uvInputs.Select( u => $"v{u.Register}.{"xyzw"[u.Channel]}" ).ToList();
 		// A UV whose halves lie apart, packed into what other vectors leave: which two go together is how they're read.
-		var pairs = reached.Select( x => e.Nodes[x] ).Where( n => n.Reads ).Select( n => (U: Half( n.A ), V: Half( n.B )) )
+		var pairs = reached.Select( x => e.Nodes[x] ).Where( n => n.Reads && !e.Shader.Cubes.Contains( n.Register ) ).Select( n => (U: Half( n.A ), V: Half( n.B )) )
 			.Where( p => p.U.Register >= 0 && p.V.Register >= 0 ).GroupBy( p => p ).OrderByDescending( g => g.Count() ).Select( g => g.Key ).ToList();
 		(int Register, int Channel) Half( int node )
 		{

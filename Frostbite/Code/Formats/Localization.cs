@@ -38,7 +38,7 @@ public sealed class Localization
 		try
 		{
 			var root = db.GetPartition( name )?.Root;
-			if ( root?.Type != "FsUITextDatabase" ) return null;
+			if ( root?.Type is not ("FsUITextDatabase" or "UITextDatabase") ) return null;
 			if ( root["BinaryChunk"] is not Guid binaryGuid || root["HistogramChunk"] is not Guid histogramGuid ) return null;
 			var binary = db.GetChunkData( binaryGuid );
 			var histogram = db.GetChunkData( histogramGuid );

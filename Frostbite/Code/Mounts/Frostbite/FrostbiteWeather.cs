@@ -69,7 +69,7 @@ public sealed class FrostbiteWeather : Component
 		_grade = Components.GetAll<ColorGrading>( FindMode.EverythingInDescendants ).FirstOrDefault();
 		_clearSky = _sky?.SkyMaterial;
 		_clear = new FrostbiteLevelLoader.Look( _sun?.LightColor ?? Color.White, _sun?.SkyColor ?? Color.Black,
-			_fog?.DistanceRange ?? Vector2.Zero, _fog?.Color ?? Color.White, _fog?.MaximumOpacity ?? 1,
+			_fog?.DistanceRange ?? Vector2.Zero, _fog?.FalloffExponent ?? 1, _fog?.Color ?? Color.White, _fog?.MaximumOpacity ?? 1,
 			_tonemap?.ExposureCompensation ?? 0, _tonemap?.MinimumExposure ?? 0, _tonemap?.MaximumExposure ?? 0 );
 
 		foreach ( var interior in level.Interiors )
@@ -209,6 +209,7 @@ public sealed class FrostbiteWeather : Component
 				Sun = has.Contains( "OutdoorLightComponentData" ) ? target.Sun : look.Sun,
 				Ambient = has.Contains( "OutdoorLightComponentData" ) || has.Contains( "EnlightenComponentData" ) ? target.Ambient : look.Ambient,
 				FogRange = has.Contains( "FogComponentData" ) ? target.FogRange : look.FogRange,
+				FogFalloff = has.Contains( "FogComponentData" ) ? target.FogFalloff : look.FogFalloff,
 				FogColor = has.Contains( "FogComponentData" ) ? target.FogColor : look.FogColor,
 				FogOpacity = has.Contains( "FogComponentData" ) ? target.FogOpacity : look.FogOpacity,
 				Exposure = has.Contains( "TonemapComponentData" ) ? target.Exposure : look.Exposure,
@@ -225,6 +226,7 @@ public sealed class FrostbiteWeather : Component
 		if ( _fog.IsValid() )
 		{
 			_fog.DistanceRange = look.FogRange;
+			_fog.FalloffExponent = look.FogFalloff;
 			_fog.MaxDistance = look.FogRange.y;
 			_fog.Color = look.FogColor;
 			_fog.MaximumOpacity = look.FogOpacity;

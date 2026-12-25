@@ -127,7 +127,7 @@ public sealed class MeshVariationMaterials : IMaterialSource
 		(uint Graph, SurfacePass Pass, string Ground)? Main( MeshSetSection section )
 		{
 			if ( LevelShaderDatabases.Of( db ).GraphPass( meshName, section.MaterialId, variation ) is not { } found ) return null;
-			return ground is { } color && found.Pass.ReadsGround ? (found.Graph, found.Pass.ReadBy( Fb2013GBuffer.ReadOn( color ) ), $"{color}") : (found.Graph, found.Pass, "");
+			return ground is { } color && found.Pass.ReadsGround ? (found.Graph, found.Pass.ReadBy( found.Pass.OnGround( color ) ), $"{color}") : (found.Graph, found.Pass, "");
 		}
 
 		public bool Shows( MeshSetSection section ) => Main( section ) is not { Pass.Unseen: true };
@@ -141,7 +141,7 @@ public sealed class MeshVariationMaterials : IMaterialSource
 			var expansion = db.Conventions.Expansion( meshName );
 			var index = MeshVariationIndex.Of( db );
 			if ( isWeapon ) return index.Textures( meshName, section.MaterialId, "win32/weapons/", WeaponTextureRoots( expansion ) );
-			var textures = index.Textures( meshName, section.MaterialId, "levels/", "" );
+			var textures = index.Textures( meshName, section.MaterialId );
 			index.VariationTextures( meshName, section.MaterialId, variation, textures );
 			return textures;
 		}

@@ -109,8 +109,12 @@ public sealed class TerrainLayerPass
 		// Written as square roots; what's under the root is what's wanted.
 		int Square( int x ) => e.Nodes[x] is { Op: ScalarOp.Sqrt } root ? root.A : e.Combine( ScalarOp.Mul, x, x );
 		int Signed( int x ) => e.Combine( ScalarOp.Mad, x, e.Const( 2 ), e.Const( -1 ) );
-		// The far pass's targets are laid out for the compression that follows it.
-		var look = near ? new[] { Square( o[1][0] ), Square( o[1][1] ), Square( o[1][2] ), Signed( o[0][0] ), Signed( o[0][1] ), Signed( o[0][2] ), o[0][3] }
+		int Unrooted( int x ) => e.Nodes[x] is { Op: ScalarOp.Mul } n && n.A == n.B ? Square( n.A ) : x;
+		// The far pass's targets are laid out for the compression that follows it, the near one's as any surface's.
+		GBufferTargets surface = null;
+		if ( near && (surface = pass.Targets( e, out why )) is null ) return null;
+		if ( near && surface.Normal[0] < 0 ) { why = "no normal"; return null; }
+		var look = near ? surface.Albedo.Select( Unrooted ).Concat( surface.Normal ).Append( surface.Smoothness ).ToArray()
 			: new[] { Square( o[0][1] ), Square( o[0][2] ), Square( o[2][0] ), Signed( o[0][0] ), Signed( o[1][2] ), Signed( o[1][0] ), o[2][1] };
 		look = e.Replace( look, Given );
 

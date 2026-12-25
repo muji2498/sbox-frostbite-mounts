@@ -29,7 +29,9 @@ public sealed class SurfacePass
 	// Whether its inputs say all there is to know of the surface it's fed: any they don't is the engine's own.
 	public bool Told;
 	// Whether it takes some of its look from the ground it stands on, which the engine keeps in textures of its own.
-	public bool ReadsGround;
+	public bool ReadsGround => OnGround is not null;
+	// Reads it on ground of a linear colour, where it does.
+	public Func<Vector3, GBufferReader> OnGround;
 	// Whether it drops every pixel, so that nothing drawn with it is ever seen.
 	public bool Unseen;
 	// The pass that adds the surface's glow over its lit colour, where its game draws that on its own.
@@ -47,7 +49,7 @@ public sealed class SurfacePass
 		Variables = Variables,
 		Alone = Alone,
 		Told = Told,
-		ReadsGround = ReadsGround,
+		OnGround = OnGround,
 		Unseen = Unseen,
 		Glow = Glow,
 		Targets = targets,

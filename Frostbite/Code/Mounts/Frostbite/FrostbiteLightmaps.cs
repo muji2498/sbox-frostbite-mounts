@@ -94,7 +94,7 @@ public sealed class FrostbiteLightmaps : Component
 		if ( Components.Get<FrostbiteLightmap>() is { Baked: true } ) return;
 
 		var maps = level.Lightmaps.Select( l => (Brightness: Load( level, l.Brightness ), Shares: Load( level, l.Shares ), Direction: Load( level, l.Direction ), Sky: Load( level, l.Sky )) ).ToList();
-		if ( maps.Any( m => m.Brightness is null || m.Shares is null || m.Direction is null ) )
+		if ( maps.Where( ( m, i ) => m.Brightness is null || m.Direction is null || m.Shares is null && level.Lightmaps[i].Shares is not null ).Any() )
 		{
 			Log.Warning( $"Frostbite: lightmaps of {Key} didn't load; its meshes keep the flat ambient light" );
 			_textures.Clear();
@@ -107,7 +107,7 @@ public sealed class FrostbiteLightmaps : Component
 			Scale = p.Place.Scale,
 			Offset = p.Place.Offset,
 			Brightness = maps[p.Lightmap].Brightness.Index,
-			Shares = maps[p.Lightmap].Shares.Index,
+			Shares = maps[p.Lightmap].Shares?.Index ?? 0,
 			Direction = maps[p.Lightmap].Direction.Index,
 			Sky = maps[p.Lightmap].Sky?.Index ?? 0,
 		} ).ToArray() );

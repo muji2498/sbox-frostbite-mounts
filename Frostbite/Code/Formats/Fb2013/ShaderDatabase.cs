@@ -1,4 +1,5 @@
 using Frostbite.Dxbc;
+using Frostbite.Fb2014;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -33,7 +34,11 @@ public sealed class ShaderDatabase
 	// alpha the coverage. Kept for graphs with nothing in the G-buffer.
 	public Dictionary<uint, SurfacePass> Veils { get; } = new();
 
-	// The pass that draws a terrain's layers, and the decals over them, into what its ground is drawn from: three targets.
+	// How the targets of its main passes are read.
+	public GBufferReader Surface { get; private init; }
+
+	// The pass that draws a terrain's layers, and the decals over them, into what its ground is drawn from: three targets, or those and
+	// an empty one.
 	public Dictionary<uint, SurfacePass> Grounds { get; } = new();
 
 	// Textures sampled by a large share of the level's shaders: its snow, frost, dirt and destruction overlays.
@@ -47,7 +52,25 @@ public sealed class ShaderDatabase
 		["texture_g_cbChannel"] = Video.MoviePlanes.Blue,
 	};
 
-	const int SolutionSize = 80, LookupSize = 32, TextureEntrySize = 152, TextureNameSize = 136, ParameterEntrySize = 60, ParameterNameSize = 32;
+	/// <summary>
+	/// What follows from a database's version: how big a solution is, and the header a parameter block has before its
+	/// textures; which passes draw into what the ground is drawn from; how its main passes' targets are read, those on
+	/// ground of a colour too, with the engine's values they're read with; and how others can be, by their shader (null
+	/// where none are).
+	/// </summary>
+	readonly record struct Layout( int Solution, int BlockHeader, Func<Sm4Shader, bool> DrawsGround, GBufferReader Surface, Func<Vector3, GBufferReader> OnGround,
+		IReadOnlyDictionary<string, Vector4> Constants, Func<Sm4Shader, GBufferReader> Others = null )
+	{
+		// The first database's version, after how many there are, a number and its size.
+		const int Version = 12, Since2014 = 0xCE;
+
+		static readonly Layout Older = new( 80, 0x40, Fb2013GBuffer.DrawsGround, Fb2013GBuffer.Read, Fb2013GBuffer.ReadOn, new Dictionary<string, Vector4>() );
+		static readonly Layout Newer = new( 144, 0x50, Fb2014GBuffer.DrawsGround, Fb2014GBuffer.Read, Fb2014GBuffer.ReadOn, Fb2014GBuffer.Constants, Fb2014GBuffer.ReaderOf );
+
+		public static Layout Of( byte[] data ) => U32( data, Version ) >= Since2014 ? Newer : Older;
+	}
+
+	const int LookupSize = 32, TextureEntrySize = 152, TextureNameSize = 136, ParameterEntrySize = 60, ParameterNameSize = 32;
 
 	public static uint Hash( string shaderGraphName )
 	{
@@ -58,7 +81,8 @@ public sealed class ShaderDatabase
 
 	public static ShaderDatabase Read( byte[] data )
 	{
-		var db = new ShaderDatabase();
+		var layout = Layout.Of( data );
+		var db = new ShaderDatabase { Surface = layout.Surface };
 		var blockLists = FindBlockLists( data );
 		var tables = FindTables( data );
 		var useCount = new Dictionary<string, HashSet<uint>>();
@@ -66,7 +90,8 @@ public sealed class ShaderDatabase
 		var vertexShaders = ShaderRuns( data, 1 );
 		var vertices = new Dictionary<(int Database, long Shader, long Block), long>();
 		var passes = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
-		var gbuffer = new Dictionary<(int, long), (int Targets, bool Lightmap)>();
+		var gbuffer = new Dictionary<(int, long), (int Targets, bool Lightmap, bool Ground, GBufferReader Reader)>();
+		var others = new Dictionary<uint, Dictionary<GBufferReader, Dictionary<(int Database, long Shader, long Block), int>>>();
 		var glows = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
 		var glowing = new Dictionary<(int, long), bool>();
 		var decals = new Dictionary<uint, Dictionary<(int Database, long Shader, long Block), int>>();
@@ -84,34 +109,34 @@ public sealed class ShaderDatabase
 			for ( int i = 0; i < count; i++ )
 			{
 				uint hash = U32( data, lookups + i * LookupSize );
-				long block = (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * SolutionSize + 72 ) );
+				long block = (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * layout.Solution + 72 ) );
 				if ( block < 0 || block >= blocks.Count ) continue;
 				if ( !blockTextures.TryGetValue( block, out var textures ) ) blockTextures[block] = textures = BlockTextures( data, blocks[(int)block] );
 				// A preset graph's block names no textures: its pixel shader samples the mesh's own maps.
 				bool named = textures.Count > 0;
 
-				long ps = (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * SolutionSize + 32 ) );
+				long ps = (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * layout.Solution + 32 ) );
 				if ( t < pixelShaders.Count && ps >= 0 && ps < pixelShaders[t].Count )
 				{
-					long vs = (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * SolutionSize + 24 ) );
+					long vs = (long)BinaryPrimitives.ReadUInt64LittleEndian( data.AsSpan( solutions + i * layout.Solution + 24 ) );
 					vertices.TryAdd( (t, ps, block), vs );
 					if ( !gbuffer.TryGetValue( (t, ps), out var kind ) )
 					{
 						var peek = Dxbc.Sm4Shader.Peek( data, pixelShaders[t][(int)ps] );
-						gbuffer[(t, ps)] = kind = peek is null ? (0, false)
-							: (peek.Outputs.Count( o => o.Name == "SV_Target" ), peek.Textures.Any( x => x.Name.StartsWith( "texture_lightMap", StringComparison.Ordinal ) ));
+						gbuffer[(t, ps)] = kind = peek is null ? (0, false, false, null)
+							: (peek.Outputs.Count( o => o.Name == "SV_Target" ), peek.Textures.Any( x => x.Name.StartsWith( "texture_lightMap", StringComparison.Ordinal ) ), layout.DrawsGround( peek ), layout.Others?.Invoke( peek ));
 					}
 					if ( !db.Kinds.TryGetValue( hash, out var kinds ) ) db.Kinds[hash] = kinds = new();
 					kinds.Add( $"{kind.Targets} targets{(kind.Lightmap ? " lightmap" : "")}" );
 					if ( !named ) kinds.Add( "no textures named" );
-					bool main = kind.Targets == 4 && !kind.Lightmap;
+					bool main = kind.Targets == 4 && !kind.Lightmap && !kind.Ground;
 					if ( main )
 					{
 						if ( !passes.TryGetValue( hash, out var uses ) ) passes[hash] = uses = new();
 						uses[(t, ps, block)] = uses.GetValueOrDefault( (t, ps, block) ) + 1;
 					}
 
-					else if ( kind.Targets == 3 )
+					else if ( kind.Ground )
 					{
 						if ( !grounds.TryGetValue( hash, out var uses ) ) grounds[hash] = uses = new();
 						uses[(t, ps, block)] = uses.GetValueOrDefault( (t, ps, block) ) + 1;
@@ -119,6 +144,12 @@ public sealed class ShaderDatabase
 					else if ( kind.Targets == 2 && Scatters( t, vs ) )
 					{
 						if ( !scattered.TryGetValue( hash, out var uses ) ) scattered[hash] = uses = new();
+						uses[(t, ps, block)] = uses.GetValueOrDefault( (t, ps, block) ) + 1;
+					}
+					else if ( kind.Reader is { } reader )
+					{
+						if ( !others.TryGetValue( hash, out var readers ) ) others[hash] = readers = new();
+						if ( !readers.TryGetValue( reader, out var uses ) ) readers[reader] = uses = new();
 						uses[(t, ps, block)] = uses.GetValueOrDefault( (t, ps, block) ) + 1;
 					}
 					else if ( named )
@@ -184,9 +215,10 @@ public sealed class ShaderDatabase
 			foreach ( var (register, _, name) in Sm4Shader.Peek( data, at )?.Textures ?? new() )
 			{
 				if ( MovieTextures.TryGetValue( name, out var plane ) ) pass.Textures.TryAdd( register, plane );
-				pass.ReadsGround |= Fb2013GBuffer.IsGround( name );
+				if ( Fb2013GBuffer.IsGround( name ) ) pass.OnGround = layout.OnGround;
 			}
 			foreach ( var (name, value) in BlockVectors( data, blockLists[t][(int)block] ) ) pass.Vectors.TryAdd( name, value );
+			foreach ( var (name, value) in layout.Constants ) pass.Vectors[name] = value;
 			// A terrain's decal says what its vertices are. What the engine keeps of the ground under it, craters say, is taken to be empty.
 			long vs = vertices[(t, ps, block)];
 			bool scatters = Scatters( t, vs );
@@ -212,8 +244,8 @@ public sealed class ShaderDatabase
 		}
 		foreach ( var (hash, uses) in passes )
 		{
-			db.Passes[hash] = MostUsed( uses, Fb2013GBuffer.Read );
-			if ( db.Passes[hash].ReadsGround ) db.Passes[hash].Targets = Fb2013GBuffer.ReadOn( Fb2013GBuffer.PlainGround );
+			db.Passes[hash] = MostUsed( uses, layout.Surface );
+			if ( db.Passes[hash].ReadsGround ) db.Passes[hash].Targets = layout.OnGround( Fb2013GBuffer.PlainGround );
 			db.Passes[hash].Glow = db.Emissions.GetValueOrDefault( hash );
 		}
 		foreach ( var (hash, uses) in scattered )
@@ -222,7 +254,13 @@ public sealed class ShaderDatabase
 			// The game's lower settings leave some of its textures out.
 			int Reads( (int Database, long Shader, long Block) use ) => Dxbc.Sm4Shader.Peek( data, pixelShaders[use.Database][(int)use.Shader] ).Textures.Count;
 			int most = uses.Keys.Max( Reads );
-			db.Passes[hash] = MostUsed( uses.Where( u => Reads( u.Key ) == most ).ToDictionary(), Fb2013GBuffer.ReadOn( Fb2013GBuffer.PlainGround ) );
+			db.Passes[hash] = MostUsed( uses.Where( u => Reads( u.Key ) == most ).ToDictionary(), layout.OnGround( Fb2013GBuffer.PlainGround ) );
+		}
+		foreach ( var (hash, readers) in others )
+		{
+			if ( db.Passes.ContainsKey( hash ) ) continue;
+			var (reader, uses) = readers.OrderByDescending( r => Fb2014GBuffer.Covers( r.Key ) ).ThenByDescending( r => r.Key == Fb2014GBuffer.ReadDecal ).First();
+			(Fb2014GBuffer.Covers( reader ) ? db.Passes : db.Decals)[hash] = MostUsed( uses, reader );
 		}
 		foreach ( var (hash, uses) in grounds ) db.Grounds[hash] = MostUsed( uses, Fb2013GBuffer.ReadGround );
 		foreach ( var (hash, uses) in decals ) if ( !db.Passes.ContainsKey( hash ) ) db.Decals[hash] = MostUsed( uses, Fb2013GBuffer.Read );
@@ -288,12 +326,13 @@ public sealed class ShaderDatabase
 	public static List<(int Database, int Solution)> SolutionsOf( byte[] data, uint graphHash )
 	{
 		var result = new List<(int, int)>();
+		var layout = Layout.Of( data );
 		var tables = FindTables( data );
 		for ( int t = 0; t < tables.Count; t++ )
 		{
 			var (solutions, lookups, count) = tables[t];
 			for ( int i = 0; i < count; i++ )
-				if ( U32( data, lookups + i * LookupSize ) == graphHash ) result.Add( (t, solutions + i * SolutionSize) );
+				if ( U32( data, lookups + i * LookupSize ) == graphHash ) result.Add( (t, solutions + i * layout.Solution) );
 		}
 		return result;
 	}
@@ -340,7 +379,7 @@ public sealed class ShaderDatabase
 	{
 		var result = new List<(long, string, uint)>();
 		int end = o + (int)U32( data, o + 24 );
-		for ( int q = o + 0x40; q + TextureEntrySize <= end; q += TextureEntrySize )
+		for ( int q = o + Layout.Of( data ).BlockHeader; q + TextureEntrySize <= end; q += TextureEntrySize )
 		{
 			var name = data.AsSpan( q + 8, TextureNameSize );
 			int len = name.IndexOf( (byte)0 );
@@ -356,8 +395,9 @@ public sealed class ShaderDatabase
 	static List<List<int>> FindBlockLists( byte[] data )
 	{
 		var lists = new List<List<int>>();
-		// A block starts u64 size, u64 0x40: find those, then check the chain.
-		ReadOnlySpan<byte> pattern = stackalloc byte[] { 0x40, 0, 0, 0, 0, 0, 0, 0 };
+		// A block starts with its size and its header's, 64 bits each: find those, then check the chain.
+		int header = Layout.Of( data ).BlockHeader;
+		ReadOnlySpan<byte> pattern = stackalloc byte[] { (byte)header, 0, 0, 0, 0, 0, 0, 0 };
 		int from = 0;
 		while ( from < data.Length )
 		{
@@ -371,7 +411,7 @@ public sealed class ShaderDatabase
 
 			var blocks = new List<int>( count );
 			int o = first;
-			for ( int i = 0; i < count && IsBlock( data, o ); i++ )
+			for ( int i = 0; i < count && IsBlock( data, o, header ); i++ )
 			{
 				blocks.Add( o );
 				o += (int)U32( data, o );
@@ -383,11 +423,11 @@ public sealed class ShaderDatabase
 		return lists;
 	}
 
-	static bool IsBlock( byte[] data, int o )
+	static bool IsBlock( byte[] data, int o, int header )
 	{
-		if ( o < 0 || o + 0x40 > data.Length ) return false;
+		if ( o < 0 || o + header > data.Length ) return false;
 		uint size = U32( data, o );
-		return size >= 0x40 && o + size <= data.Length && U32( data, o + 4 ) == 0 && U32( data, o + 8 ) == 0x40 && U32( data, o + 24 ) <= size;
+		return size >= header && o + size <= data.Length && U32( data, o + 4 ) == 0 && U32( data, o + 8 ) == header && U32( data, o + 24 ) <= size;
 	}
 
 	// Each database's tables: u32 n, n solutions, u32 n, n lookups.
@@ -396,6 +436,7 @@ public sealed class ShaderDatabase
 		var tables = new List<(int, int, int)>();
 		// Solutions keep 12 zero bytes at 12 and unused shader stages (0xFF) at 40; walk back to the run's start.
 		ReadOnlySpan<byte> unused = stackalloc byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+		int size = Layout.Of( data ).Solution;
 		int from = 0;
 		while ( from < data.Length )
 		{
@@ -403,14 +444,14 @@ public sealed class ShaderDatabase
 			if ( hit < 0 ) break;
 			int entry = from + hit - 40;
 			from += hit + 1;
-			if ( !IsSolution( data, entry ) ) continue;
+			if ( !IsSolution( data, entry, size ) ) continue;
 
 			int start = entry;
-			while ( IsSolution( data, start - SolutionSize ) ) start -= SolutionSize;
-			for ( int s = start; s <= entry; s += SolutionSize )
+			while ( IsSolution( data, start - size, size ) ) start -= size;
+			for ( int s = start; s <= entry; s += size )
 			{
 				int count = s >= 4 ? (int)U32( data, s - 4 ) : -1;
-				long end = s + (long)count * SolutionSize;
+				long end = s + (long)count * size;
 				if ( count <= 0 || end + 4 + (long)count * LookupSize > data.Length || U32( data, (int)end ) != count ) continue;
 				tables.Add( (s, (int)end + 4, count) );
 				from = (int)end + 4 + count * LookupSize;
@@ -420,13 +461,13 @@ public sealed class ShaderDatabase
 		return tables;
 	}
 
-	static bool IsSolution( byte[] data, int o ) => o >= 4 && o + SolutionSize <= data.Length && data.AsSpan( o + 12, 12 ).IndexOfAnyExcept( (byte)0 ) < 0;
+	static bool IsSolution( byte[] data, int o, int size ) => o >= 4 && o + size <= data.Length && data.AsSpan( o + 12, 12 ).IndexOfAnyExcept( (byte)0 ) < 0;
 
 	static List<string> BlockTextures( byte[] data, int block )
 	{
 		var list = new List<string>();
 		int end = block + (int)U32( data, block + 24 );
-		for ( int q = block + 0x40; q + TextureEntrySize <= end; q += TextureEntrySize )
+		for ( int q = block + Layout.Of( data ).BlockHeader; q + TextureEntrySize <= end; q += TextureEntrySize )
 		{
 			var name = data.AsSpan( q + 8, TextureNameSize );
 			int len = name.IndexOf( (byte)0 );

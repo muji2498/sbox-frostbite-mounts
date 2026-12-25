@@ -64,6 +64,8 @@ sealed class FrostbiteTextureLoader( string name ) : ResourceLoader<FrostbiteGam
 		TexFormat.RGBA16F => ImageFormat.RGBA16161616F,
 		TexFormat.RGBA32F => ImageFormat.RGBA32323232F,
 		TexFormat.R32F => ImageFormat.R32F,
+		// Unpacked: the engine has no format like it.
+		TexFormat.RGB9E5 => ImageFormat.RGBA16161616F,
 		TexFormat.R8 => ImageFormat.I8,
 		TexFormat.R16 => ImageFormat.R16,
 		_ => ImageFormat.None,
@@ -115,23 +117,39 @@ sealed class FrostbiteTextureLoader( string name ) : ResourceLoader<FrostbiteGam
 						var way = CubeDirection( face, (x + 0.5f) / w * 2 - 1, (y + 0.5f) / w * 2 - 1 );
 						var (from, u, v) = CubePlace( new Vector3( way.y, way.z, way.x ) );
 						int fx = Math.Clamp( (int)((u + 1) / 2 * w), 0, w - 1 ), fy = Math.Clamp( (int)((v + 1) / 2 * w), 0, w - 1 );
-						uint packed = BitConverter.ToUInt32( data, from * perFace + starts[m] + (fy * w + fx) * Texel );
-						// Nine bits for each colour, and an exponent they share.
-						float scale = MathF.Pow( 2, (int)(packed >> 27) - 24 );
-						light[to] = BitConverter.HalfToUInt16Bits( (Half)((packed & 511) * scale) );
-						light[to + 1] = BitConverter.HalfToUInt16Bits( (Half)((packed >> 9 & 511) * scale) );
-						light[to + 2] = BitConverter.HalfToUInt16Bits( (Half)((packed >> 18 & 511) * scale) );
-						light[to + 3] = BitConverter.HalfToUInt16Bits( Half.One );
+						Unpack( BitConverter.ToUInt32( data, from * perFace + starts[m] + (fy * w + fx) * Texel ), light, to );
 					}
 		}
-		var bytes = new byte[light.Length * sizeof( ushort )];
-		Buffer.BlockCopy( light, 0, bytes, 0, bytes.Length );
 		return Texture.CreateCube( width, width, ImageFormat.RGBA16161616F )
 			.WithName( name )
 			.WithMips( mips )
 			.WithStaticUsage()
-			.WithData( bytes )
+			.WithData( Bytes( light ) )
 			.Finish();
+	}
+
+	// RGB9E5: nine bits for each colour, and an exponent they share.
+	static void Unpack( uint packed, ushort[] light, int to )
+	{
+		float scale = MathF.Pow( 2, (int)(packed >> 27) - 24 );
+		light[to] = BitConverter.HalfToUInt16Bits( (Half)((packed & 511) * scale) );
+		light[to + 1] = BitConverter.HalfToUInt16Bits( (Half)((packed >> 9 & 511) * scale) );
+		light[to + 2] = BitConverter.HalfToUInt16Bits( (Half)((packed >> 18 & 511) * scale) );
+		light[to + 3] = BitConverter.HalfToUInt16Bits( Half.One );
+	}
+
+	static byte[] Unpack( byte[] texels )
+	{
+		var light = new ushort[texels.Length / sizeof( uint ) * 4];
+		for ( int i = 0; i < light.Length; i += 4 ) Unpack( BitConverter.ToUInt32( texels, i ), light, i );
+		return Bytes( light );
+	}
+
+	static byte[] Bytes( ushort[] light )
+	{
+		var bytes = new byte[light.Length * sizeof( ushort )];
+		Buffer.BlockCopy( light, 0, bytes, 0, bytes.Length );
+		return bytes;
 	}
 
 	internal static Texture CreateTexture( TextureResource header, byte[] data, string name, int maxSize = int.MaxValue )
@@ -183,6 +201,7 @@ sealed class FrostbiteTextureLoader( string name ) : ResourceLoader<FrostbiteGam
 			Buffer.BlockCopy( data, offsets[i], packed, dst, sizes[i] );
 			dst += sizes[i];
 		}
+		if ( header.Format == TexFormat.RGB9E5 ) packed = Unpack( packed );
 
 		int width = Math.Max( 1, header.Width >> top ), height = Math.Max( 1, header.Height >> top );
 		if ( header.Type == TextureType.TT_2dArray )

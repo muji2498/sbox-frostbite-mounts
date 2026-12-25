@@ -8,6 +8,7 @@ namespace Frostbite.Levels;
 /// standard display by a shoulder that bleaches bright colours and keeps their hue. The steps are the engine's own (its
 /// ColorCubeInterpolateCS shader), baked into one lookup as it bakes them. The lookup takes light as ST 2084 codes, 1 being 100
 /// nits, and gives sRGB codes.
+/// An engine without HDR cubes has a film curve instead, and grades what that gives: its Tonemap shader, baked into the same lookup.
 /// </summary>
 public static class DisplayGrade
 {
@@ -23,6 +24,7 @@ public static class DisplayGrade
 	/// </summary>
 	public static float[] Bake( AssetDatabase db, LevelEnvironment environment )
 	{
+		if ( environment.FilmsLight ) return BakeFilm( db, environment );
 		var cube = ReadCube( db, environment.HdrColorGradingTexture );
 		var lookup = new float[Size * Size * Size * 3];
 		int at = 0;
@@ -39,6 +41,42 @@ public static class DisplayGrade
 					lookup[at++] = ToSrgb( shown.z );
 				}
 		return lookup;
+	}
+
+	static float[] BakeFilm( AssetDatabase db, LevelEnvironment environment )
+	{
+		var cube = environment.HasColorCorrection ? DisplayCube.Read( db, environment.ColorGradingTexture ) : null;
+		var light = new float[Size];
+		for ( int i = 0; i < Size; i++ ) light[i] = Film( FromPq( i / (Size - 1f) ) / PaperWhite, environment.TonemapMethod );
+		var lookup = new float[Size * Size * Size * 3];
+		int at = 0;
+		for ( int b = 0; b < Size; b++ )
+			for ( int g = 0; g < Size; g++ )
+				for ( int r = 0; r < Size; r++ )
+				{
+					var code = new Vector3( light[r], light[g], light[b] );
+					if ( cube is not null ) code = cube.At( code );
+					if ( environment.HasColorCorrection ) code = Correct( code, environment );
+					lookup[at++] = Math.Clamp( code.x, 0, 1 );
+					lookup[at++] = Math.Clamp( code.y, 0, 1 );
+					lookup[at++] = Math.Clamp( code.z, 0, 1 );
+				}
+		return lookup;
+	}
+
+	// The sRGB code light is filmed as, by TonemapMethod: exponential, filmic, or as it is.
+	static float Film( float light, int method )
+	{
+		switch ( method )
+		{
+			case 1:
+				float v = MathF.Max( light - 0.004f, 0 );
+				return v * (6.2f * v + 0.5f) / (v * (6.2f * v + 1.7f) + 0.06f);
+			case 2:
+				float over = 0.985521f * light, under = 0.774597f * light;
+				return ToSrgb( over * (over + 0.058662f) / ((under + 0.048281f) * (under + 1.24271f)) );
+			default: return ToSrgb( light );
+		}
 	}
 
 	// An HDR grade's cube: ten bits a channel, its green running up the rows. Null where there's none.

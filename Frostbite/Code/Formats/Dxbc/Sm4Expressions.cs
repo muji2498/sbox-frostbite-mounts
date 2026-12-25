@@ -32,7 +32,9 @@ public sealed class Sm4Expressions
 	// And for what a vertex shader is fed by the engine: its instances' transforms, the camera's and the like.
 	public const int EngineRegister = -6;
 	// What the shaders call them.
-	public const string CameraName = "cameraPos", TimeName = "time", SunName = "sunDirection", SunColorName = "sunColor", FacesName = "cubeFaces";
+	public const string CameraName = "cameraPos", TimeName = "time", SunName = "sunDirection", SunColorName = "sunColor", FacesName = "cubeFaces", OlderFacesName = "normalBasisTransforms";
+	// The sun's, in shaders that have the second of these; those without it know the direction by the same name, and don't read it back.
+	public const string OlderSunName = "outdoorLightDir", OlderSunColorName = "outdoorLightIlluminanceAndSpecularScale";
 
 	const float Far = 1e6f;
 
@@ -161,6 +163,7 @@ public sealed class Sm4Expressions
 			var sizes = new Dictionary<int, int>();
 			foreach ( var v in shader.Variables ) if ( v.Slot >= 0 ) sizes[v.Slot] = Math.Max( sizes.GetValueOrDefault( v.Slot ), v.Offset + v.Size );
 			foreach ( var (slot, size) in sizes ) Constants[slot] = Enumerable.Repeat( e.Zero, (size + 15) / 16 * 4 ).ToArray();
+			bool olderSun = shader.Variables.Any( v => v.Name == OlderSunColorName );
 			foreach ( var v in shader.Variables )
 			{
 				if ( v.Slot < 0 ) continue;
@@ -171,19 +174,20 @@ public sealed class Sm4Expressions
 					for ( int k = 0; k < 3 && at + k < cb.Length; k++ ) cb[at + k] = e.Input( CameraRegister, k );
 					continue;
 				}
-				if ( v.Name is SunName or SunColorName )
+				if ( v.Name is SunName or SunColorName || olderSun && v.Name is OlderSunName or OlderSunColorName )
 				{
-					for ( int k = 0; k < 3 && at + k < cb.Length; k++ ) cb[at + k] = e.Input( v.Name == SunName ? SunRegister : SunColorRegister, k );
+					for ( int k = 0; k < 3 && at + k < cb.Length; k++ ) cb[at + k] = e.Input( v.Name is SunName or OlderSunName ? SunRegister : SunColorRegister, k );
 					continue;
 				}
-				if ( v.Name == FacesName )
+				if ( v.Name is FacesName or OlderFacesName )
 				{
 					Faces = (v.Slot, v.Offset / 16, v.Size / 16);
 					continue;
 				}
 				if ( v.Name == TimeName )
 				{
-					if ( at < cb.Length ) cb[at] = e.Input( TimeRegister, 0 );
+					// Some games keep it as a vector, each part its own clock: all run as the one.
+					for ( int k = 0; k < Math.Max( 1, v.Size / 4 ) && at + k < cb.Length; k++ ) cb[at + k] = e.Input( TimeRegister, 0 );
 					continue;
 				}
 				var value = constant( v.Name );
@@ -364,7 +368,7 @@ public sealed class Sm4Expressions
 				bool given = _given?.Invoke( register ) != false;
 				// Read at the pixel's own place, it's how far what's behind lies: nothing near.
 				bool behind = !given && IsConst( c[0] ) && IsConst( c[1] );
-				for ( int i = 0; i < 4; i++ ) r[i] = !given ? (behind && res.Swizzle[i] == 0 ? Const( Far ) : Zero) : Sample( register, c[0], c[1], Shader.Arrays.Contains( register ) ? c[2] : null, res.Swizzle[i] );
+				for ( int i = 0; i < 4; i++ ) r[i] = !given ? (behind && res.Swizzle[i] == 0 ? Const( Far ) : Zero) : Sample( register, c[0], c[1], Shader.Arrays.Contains( register ) ? c[2] : null, res.Swizzle[i], Shader.Cubes.Contains( register ) ? c[2] : 0 );
 				Write( s, ops[0], r, ins.Saturate );
 				return;
 			}
@@ -472,8 +476,10 @@ public sealed class Sm4Expressions
 
 	int FloatOf( int a ) => WholeOf( a ) ?? Unknown();
 
-	// A varying integer as a float: one made from a float, or a comparison's result, -1 where it's true.
-	int? WholeOf( int a ) => _ints.TryGetValue( a, out var x ) ? x.Of : _masks.Contains( a ) ? Make( ScalarOp.Neg, a ) : IsConst( a ) ? Const( (int)Bits( Nodes[a].Value ) ) : null;
+	/// <summary>A varying integer as a float: one made from a float, or a comparison's result, -1 where it's true. Null for any other.</summary>
+	public int? WholeOf( int a ) => _ints.TryGetValue( a, out var x ) ? x.Of : _masks.Contains( a ) ? Make( ScalarOp.Neg, a ) : IsConst( a ) ? Const( (int)Bits( Nodes[a].Value ) ) : null;
+
+	bool IsUnsigned( int a ) => _ints.TryGetValue( a, out var x ) ? x.Unsigned : IsConst( a ) && (int)Bits( Nodes[a].Value ) >= 0;
 
 	int Whole( int value )
 	{
@@ -486,7 +492,16 @@ public sealed class Sm4Expressions
 	int Integer( Sm4Op op, int a, int b, int c )
 	{
 		if ( !IsConst( a ) || !IsConst( b ) || !IsConst( c ) )
-			return op == Sm4Op.IAdd && WholeOf( a ) is { } left && WholeOf( b ) is { } right ? Whole( Add( left, right ) ) : Unknown();
+		{
+			if ( WholeOf( a ) is not { } left || WholeOf( b ) is not { } right ) return Unknown();
+			return op switch
+			{
+				Sm4Op.IAdd => Whole( Add( left, right ) ),
+				Sm4Op.IMad when WholeOf( c ) is { } added => Whole( Make( ScalarOp.Mad, left, right, added ) ),
+				Sm4Op.UMin when IsUnsigned( a ) && IsUnsigned( b ) => IntOf( Make( ScalarOp.Min, left, right ), true ),
+				_ => Unknown(),
+			};
+		}
 		uint x = Bits( Nodes[a].Value ), y = Bits( Nodes[b].Value ), z = Bits( Nodes[c].Value );
 		uint v = op switch
 		{
@@ -710,11 +725,11 @@ public sealed class Sm4Expressions
 
 	int Unknown() => Add( new Node( ScalarOp.Unknown, 0, 0, 0, 0, 0, 0 ) );
 
-	// Of an array, the texture layer gives.
-	int Sample( int register, int u, int v, int? layer, int channel )
+	// Of an array, the texture layer gives. A cube map's third coordinate is kept beside the two it's read by.
+	int Sample( int register, int u, int v, int? layer, int channel, int across = 0 )
 	{
 		if ( Nodes[u].Op == ScalarOp.Unknown || Nodes[v].Op == ScalarOp.Unknown || layer is { } l && Nodes[l].Op == ScalarOp.Unknown ) return Unknown();
-		return Add( new Node( layer is null ? ScalarOp.Sample : ScalarOp.SampleLayer, u, v, layer ?? 0, 0, register, channel ) );
+		return Add( new Node( layer is null ? ScalarOp.Sample : ScalarOp.SampleLayer, u, v, layer ?? across, 0, register, channel ) );
 	}
 
 	int Add( Node n )

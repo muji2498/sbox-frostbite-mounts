@@ -9,7 +9,7 @@ struct LightmapPlace
 	float2 Scale;
 	float2 Offset;
 	// the lightmap's textures: how bright the light is in sixteenths, the shares of it that are blue and red, the way it comes
-	// from, and how much of the sky is seen
+	// from, and how much of the sky is seen; with no shares, the first is the light in its colours
 	int Brightness;
 	int Shares;
 	int Direction;
@@ -46,16 +46,23 @@ SamplerState g_sLightmap < Filter( BILINEAR ); AddressU( CLAMP ); AddressV( CLAM
 float4 LightmapLight( int place, float2 uv, float3 normal )
 {
 	LightmapPlace at = g_LightmapPlaces[place];
-	float brightness = Bindless::GetTexture2D( at.Brightness ).SampleLevel( g_sLightmap, uv, 0 ).r * 16;
-	float2 shares = Bindless::GetTexture2D( at.Shares ).SampleLevel( g_sLightmap, uv, 0 ).rg;
+	float3 light = Bindless::GetTexture2D( at.Brightness ).SampleLevel( g_sLightmap, uv, 0 ).rgb;
 	float4 direction = Bindless::GetTexture2D( at.Direction ).SampleLevel( g_sLightmap, uv, 0 );
 	float sky = at.Sky > 0 ? Bindless::GetTexture2D( at.Sky ).SampleLevel( g_sLightmap, uv, 0 ).r : 1;
 
-	// the way it comes from is along Frostbite's z, y and x, which are the scene's x, z and y; how much a flat surface gets of it
-	// by facing as it does is in its brightness, so that's taken out again
-	float facing = 0.5 + 0.5 * dot( normal.xzy, direction.xyz * 2 - 1 );
-	float3 colour = float3( shares.g, saturate( 1 - shares.r - shares.g ), shares.r );
-	return float4( colour * ( brightness * facing / max( direction.w, 0.0001 ) * g_flLightmapScale ), sky );
+	// the way it comes from is along Frostbite's x, y and z, which are the scene's y, z and x
+	float3 facing = normal.yzx;
+	if ( at.Shares > 0 )
+	{
+		// or along its z, y and x
+		facing = normal.xzy;
+		float2 shares = Bindless::GetTexture2D( at.Shares ).SampleLevel( g_sLightmap, uv, 0 ).rg;
+		light = float3( shares.g, saturate( 1 - shares.r - shares.g ), shares.r ) * light.r * 16;
+	}
+
+	// how much a flat surface gets of it by facing as it does is in the light already, so that's taken out again
+	float share = 0.5 + 0.5 * dot( facing, direction.xyz * 2 - 1 );
+	return float4( light * ( share / max( direction.w, 0.0001 ) * g_flLightmapScale ), sky );
 }
 
 #endif

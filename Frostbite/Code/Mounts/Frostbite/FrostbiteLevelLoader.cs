@@ -157,12 +157,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			probes.Key = LevelKey;
 			probes.Luminance = level.Environment?.LuminanceToScene ?? 1;
 			FrostbiteBounceProbes.Register( LevelKey, level );
-			if ( environment is { Photometric: true, PanoramicTexture: { } panorama } )
-			{
-				probes.Panorama = Host.LoadTexture( panorama );
-				probes.PanoramaRows = new Vector2( environment.PanoramicUV.z, environment.PanoramicUV.w );
-				probes.PanoramaBrightness = environment.SkyBrightness;
-			}
+			probes.SkyRows = FrostbiteSkyLight.RowsOf( Host, environment )?.ToList();
 		}
 
 		var lightmaps = AddBakedLight( root, level );

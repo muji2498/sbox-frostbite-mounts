@@ -67,11 +67,18 @@ public static class Fb2013GBuffer
 	/// Reads a pass that covers what's behind it, by four targets or by the first two of them, on level ground of a linear
 	/// <paramref name="color"/>.
 	/// </summary>
-	public static GBufferReader ReadOn( Vector3 color ) => ( Sm4Expressions e, out string why ) =>
+	public static GBufferReader ReadOn( Vector3 color ) => ReadOn( color, ReadCovering );
+
+	static GBufferTargets ReadCovering( Sm4Expressions e, out string why )
 	{
-		why = null;
-		if ( e.Shader.Outputs.Count( o => o.Name == "SV_Target" ) is not (2 or 4) ) { why = "not a surface"; return null; }
-		var result = Read( e, false );
+		why = e.Shader.Outputs.Count( o => o.Name == "SV_Target" ) is 2 or 4 ? null : "not a surface";
+		return why is null ? Read( e, false ) : null;
+	}
+
+	/// <summary>The same for a pass whose targets <paramref name="surface"/> reads.</summary>
+	public static GBufferReader ReadOn( Vector3 color, GBufferReader surface ) => ( Sm4Expressions e, out string why ) =>
+	{
+		if ( surface( e, out why ) is not { } result ) return null;
 		var ground = new Dictionary<int, Vector4>();
 		foreach ( var (register, _, name) in e.Shader.Textures )
 			if ( name == GroundColor ) ground[register] = new( MathF.Sqrt( color.x ), MathF.Sqrt( color.y ), MathF.Sqrt( color.z ), 0.5f );
@@ -81,6 +88,9 @@ public static class Fb2013GBuffer
 		(result.Albedo, result.Normal, result.Smoothness) = (placed[..3], placed[3..6], placed[6]);
 		return result;
 	};
+
+	/// <summary>Whether a shader draws into what a terrain's ground is drawn from.</summary>
+	public static bool DrawsGround( Sm4Shader shader ) => shader.Outputs.Count( o => o.Name == "SV_Target" ) == 3;
 
 	/// <summary>
 	/// Reads a pass that draws a decal into what a terrain's ground is drawn from: three targets, laid out for the
