@@ -253,7 +253,10 @@ public sealed class AntLibrary
 		var clip = ClipFor( anim );
 		var channels = Channels( anim, clip );
 		if ( channels is null ) return null;
-		return AntDecoder.Decode( anim, channels, clip?.Get( "FPS", 30f ) ?? 30f );
+		var decoded = AntDecoder.Decode( anim, channels, clip?.Get( "FPS", 30f ) ?? 30f );
+		if ( decoded is not null && clip is not null && (Convert.ToInt32( clip["Modes"] ?? 0 ) & 4) != 0 )
+			decoded.Additive = true;
+		return decoded;
 	}
 
 	public List<(string Name, AntChannelKind Kind)> Channels( AntObject anim, AntObject clip = null )

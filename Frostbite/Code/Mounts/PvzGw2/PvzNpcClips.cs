@@ -100,9 +100,9 @@ static class PvzNpcClips
 				var skeleton = Skeleton.FromEbx( skeletonPath, skelRoot );
 				var rig = new AntRig( skeleton );
 
-				var idle = Bake( lib, vbrs, skeleton, rig, animPrefix, idleName, IdleWords, IdleAvoid );
-				var move = Bake( lib, vbrs, skeleton, rig, animPrefix, moveName, MoveWords, MoveAvoid );
-				var attack = Bake( lib, vbrs, skeleton, rig, animPrefix, attackName, AttackWords, AttackAvoid );
+				var idle = Bake( lib, vbrs, skeleton, rig, animPrefix, idleName, IdleWords, IdleAvoid, allowAdditive: false );
+				var move = Bake( lib, vbrs, skeleton, rig, animPrefix, moveName, MoveWords, MoveAvoid, allowAdditive: false );
+				var attack = Bake( lib, vbrs, skeleton, rig, animPrefix, attackName, AttackWords, AttackAvoid, allowAdditive: false );
 
 				int muzzle = FindBone( skeleton, "Wep_Root", "Wep_Aim", "Mouth5", "Mouth1", "RightHand", "Head" );
 				Cache[key] = new ClipSet { Idle = idle, Move = move, Attack = attack, BoneCount = skeleton.BoneCount, MuzzleBone = muzzle };
@@ -132,23 +132,23 @@ static class PvzNpcClips
 	}
 
 	static readonly string[] IdleWords = { "Idle" };
-	static readonly string[] IdleAvoid = { "LowG", "Cannon", "Feet", "Pelvis", "Aim", "Rare", "Emote", "Taunt", "Ball", "Turret", "Mech", "Burrow" };
-	static readonly string[] MoveWords = { "Run_Fwd", "Walk_Fwd", "Loco_Run", "Loco_Walk", "Run", "Walk" };
+	static readonly string[] IdleAvoid = { "LowG", "Cannon", "Feet", "Pelvis", "Aim", "Emote", "Taunt", "Ball", "Turret", "Mech", "Burrow", "Face", "Quest" };
+	static readonly string[] MoveWords = { "Walk_Fwd", "Run_Fwd", "Loco_Walk", "Loco_Run", "Run", "Walk" };
 	static readonly string[] MoveAvoid = { "Bwd", "Left", "Right", "InPlace", "In_Place", "LowG", "Ball", "Mech", "Burrow" };
 	static readonly string[] AttackWords = { "Primary_Fire", "Primary_Attack", "Melee_Attack", "Chomp_Attack", "FireBreath", "Fire", "Attack" };
 	static readonly string[] AttackAvoid = { "Ball", "Mech", "Drone", "Cannon", "Missile", "Reload" };
 
-	static BakedClip Bake( AntLibrary lib, List<AntObject> vbrs, Skeleton skeleton, AntRig rig, string prefix, string preferred, string[] words, string[] avoid )
+	static BakedClip Bake( AntLibrary lib, List<AntObject> vbrs, Skeleton skeleton, AntRig rig, string prefix, string preferred, string[] words, string[] avoid, bool allowAdditive )
 	{
 		AntObject anim = null;
 		if ( !string.IsNullOrEmpty( preferred ) )
 			anim = vbrs.FirstOrDefault( o => o.Name.Equals( preferred, StringComparison.OrdinalIgnoreCase ) );
 		if ( anim is null && !string.IsNullOrEmpty( prefix ) )
-			anim = PickBest( lib, vbrs, prefix, words, avoid );
+			anim = PickBest( lib, vbrs, skeleton, rig, prefix, words, avoid, allowAdditive );
 		if ( anim is null ) return null;
 
 		var clip = lib.Decode( anim );
-		if ( clip is null || clip.FrameCount < 2 ) return null;
+		if ( clip is null || clip.FrameCount < 2 || (!allowAdditive && clip.Additive) ) return null;
 
 		int count = clip.FrameCount;
 		int bones = skeleton.BoneCount;
@@ -157,10 +157,11 @@ static class PvzNpcClips
 		{
 			var local = rig.BindLocal.ToArray();
 			rig.ApplyLocal( clip, f, local );
-			// Keep root-motion trajectory bones at bind so locomotion is driven by the agent.
+			// Keep root-motion trajectory translation at bind so locomotion is driven by the agent,
+			// while keeping its rotation so characters face forward.
 			for ( int b = 0; b < Math.Min( 3, bones ); b++ )
 				if ( skeleton.BoneNames[b] is "Reference" or "AITrajectory" or "Trajectory" )
-					local[b] = rig.BindLocal[b];
+					local[b].Position = rig.BindLocal[b].Position;
 			var model = rig.ToModel( local );
 			var pose = new Transform[bones];
 			for ( int b = 0; b < bones; b++ )
@@ -173,7 +174,28 @@ static class PvzNpcClips
 		return new BakedClip { Frames = frames, Parents = skeleton.Parents, Fps = clip.Fps };
 	}
 
-	static AntObject PickBest( AntLibrary lib, List<AntObject> vbrs, string prefix, string[] words, string[] avoid )
+	static bool IsUpright( AntClip clip, Skeleton skeleton, AntRig rig )
+	{
+		int hips = Array.IndexOf( skeleton.BoneNames, "Hips" );
+		int head = Array.IndexOf( skeleton.BoneNames, "Head" );
+		if ( hips < 0 || head < 0 ) return true;
+
+		var local = rig.BindLocal.ToArray();
+		rig.ApplyLocal( clip, 0, local );
+		for ( int b = 0; b < Math.Min( 3, skeleton.BoneCount ); b++ )
+			if ( skeleton.BoneNames[b] is "Reference" or "AITrajectory" or "Trajectory" )
+				local[b].Position = rig.BindLocal[b].Position;
+		var model = rig.ToModel( local );
+		float bindHipsY = skeleton.ModelPose[hips].Translation.y;
+		float bindHeadY = skeleton.ModelPose[head].Translation.y;
+		float animHipsY = model[hips].ToTransform().Translation.y;
+		float animHeadY = model[head].ToTransform().Translation.y;
+		if ( bindHipsY > 0.1f && animHipsY < bindHipsY * 0.45f ) return false;
+		if ( bindHeadY > bindHipsY + 0.1f && animHeadY < animHipsY + 0.05f ) return false;
+		return true;
+	}
+
+	static AntObject PickBest( AntLibrary lib, List<AntObject> vbrs, Skeleton skeleton, AntRig rig, string prefix, string[] words, string[] avoid, bool allowAdditive )
 	{
 		AntObject best = null;
 		int bestScore = -1;
@@ -183,7 +205,8 @@ static class PvzNpcClips
 			if ( !words.Any( w => c.Name.Contains( w, StringComparison.OrdinalIgnoreCase ) ) ) continue;
 			if ( avoid.Any( w => c.Name.Contains( w, StringComparison.OrdinalIgnoreCase ) ) ) continue;
 			var clip = lib.Decode( c );
-			if ( clip is null || clip.FrameCount < 8 ) continue;
+			if ( clip is null || clip.FrameCount < 8 || (!allowAdditive && clip.Additive) ) continue;
+			if ( !allowAdditive && !IsUpright( clip, skeleton, rig ) ) continue;
 			int score = clip.Channels.Count * 10 + Math.Min( clip.FrameCount, 120 );
 			if ( score > bestScore ) { bestScore = score; best = c; }
 		}
