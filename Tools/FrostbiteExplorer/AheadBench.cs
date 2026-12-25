@@ -13,12 +13,13 @@ static partial class Program
         var meshes = LevelReader.Read(db, level).Meshes.Select(m => m.Mesh).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (ahead) db.RunOnWorker = work => Task.Run(work);
         var watch = Stopwatch.StartNew();
-        using (ahead ? db.DecodeAhead(db.ReadsOfMeshes(meshes)) : null)
+        using (var reading = ahead ? db.ReadAhead(meshes, _ => false, db.AheadBudget) : null)
         {
             long bytes = 0;
             var loaded = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var mesh in meshes)
+            foreach (var next in meshes)
             {
+                var mesh = reading?.Take() ?? next;
                 if (!db.Res.TryGetValue(mesh, out var res)) continue;
                 var set = db.ReadMeshSet(res);
                 foreach (var lod in set.Lods) bytes += db.GetLodBuffer(lod)?.Length ?? 0;

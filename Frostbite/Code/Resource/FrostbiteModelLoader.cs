@@ -47,21 +47,21 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 	// One of the parts of a mesh that a level places, to take its place along with the others: its panes stand there by themselves already.
 	internal static Model PlacedPart( FrostbiteGameMount mount, string mesh, int part, uint variation ) => Parts( mount, mesh, new[] { part }, false, true, variation, true, null );
 
-	// Such parts, read together so that they're there at once when they're asked for.
-	internal static void ReadPlacedParts( FrostbiteGameMount mount, string mesh, IEnumerable<int> parts, uint variation )
+	// Such parts, read together one by one as they're enumerated, so that they're there at once when they're asked for.
+	internal static IEnumerable<Model> PlacedParts( FrostbiteGameMount mount, string mesh, IEnumerable<int> parts, uint variation )
 	{
 		var shared = new SharedMesh();
-		foreach ( int part in parts ) Parts( mount, mesh, new[] { part }, false, true, variation, true, shared );
+		foreach ( int part in parts ) yield return Parts( mount, mesh, new[] { part }, false, true, variation, true, shared );
 	}
 
 	// Each of a composite mesh's first parts by itself, read together likewise.
-	internal static void ReadParts( FrostbiteGameMount mount, string mesh, int count )
+	internal static IEnumerable<Model> PartsOf( FrostbiteGameMount mount, string mesh, int count )
 	{
 		var shared = new SharedMesh();
-		for ( int part = 0; part < count; part++ ) Parts( mount, mesh, new[] { part }, false, false, 0, false, shared );
+		for ( int part = 0; part < count; part++ ) yield return Parts( mount, mesh, new[] { part }, false, false, 0, false, shared );
 	}
 
-	// What's been read of a mesh whose parts are read together.
+	// What's been read of a mesh that several models are made of.
 	sealed class SharedMesh
 	{
 		public MeshSet Set;
@@ -71,19 +71,33 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 
 	SharedMesh _shared;
 
-	MeshSet ReadMesh( Frostbite.AssetDatabase db, Frostbite.ResAssetInfo res ) => _shared is null ? db.ReadMeshSet( res ) : _shared.Set ??= db.ReadMeshSet( res );
+	static (string Mount, string Mesh, SharedMesh Read) _placing;
+
+	/// <summary>
+	/// Keeps what's read of a mesh a level is placing or that's breaking, for its model, its variations and those of its parts
+	/// to be made of, until another is; null keeps none.
+	/// </summary>
+	internal static void Keep( string mount, string mesh )
+	{
+		if ( mesh is null ) _placing = default;
+		else if ( _placing.Mesh != mesh || _placing.Mount != mount ) _placing = (mount, mesh, new());
+	}
+
+	SharedMesh Shared => _shared ?? (_placing.Mesh == AssetName && _placing.Mount == Mount.Ident ? _placing.Read : null);
+
+	MeshSet ReadMesh( Frostbite.AssetDatabase db, Frostbite.ResAssetInfo res ) => Shared is { } shared ? shared.Set ??= db.ReadMeshSet( res ) : db.ReadMeshSet( res );
 
 	byte[] BufferOf( Frostbite.AssetDatabase db, MeshSetLod lod )
 	{
-		if ( _shared is null ) return db.GetLodBuffer( lod );
-		if ( !_shared.Buffers.TryGetValue( lod, out var buffer ) ) _shared.Buffers[lod] = buffer = db.GetLodBuffer( lod );
+		if ( Shared is not { } shared ) return db.GetLodBuffer( lod );
+		if ( !shared.Buffers.TryGetValue( lod, out var buffer ) ) shared.Buffers[lod] = buffer = db.GetLodBuffer( lod );
 		return buffer;
 	}
 
 	DecodedSection Decode( Frostbite.AssetDatabase db, byte[] buffer, MeshSetLod lod, MeshSetSection section )
 	{
-		if ( _shared is null ) return db.DecodeSection( buffer, lod, section );
-		if ( !_shared.Decoded.TryGetValue( section, out var decoded ) ) _shared.Decoded[section] = decoded = db.DecodeSection( buffer, lod, section );
+		if ( Shared is not { } shared ) return db.DecodeSection( buffer, lod, section );
+		if ( !shared.Decoded.TryGetValue( section, out var decoded ) ) shared.Decoded[section] = decoded = db.DecodeSection( buffer, lod, section );
 		return decoded;
 	}
 
@@ -222,7 +236,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 				if ( _whole ) materials.Foresee( section, s, GlassShaders.Of( Conventions.ShaderWords, graphs, section.MaterialId ) == GlassShaders.Kind.Pane );
 				continue;
 			}
-			SheetOnSecondUv( decoded, graphs, section.MaterialId );
+			decoded = SheetOnSecondUv( decoded, graphs, section.MaterialId );
 			sections.Add( (s, section, decoded) );
 		}
 
@@ -441,7 +455,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 
 				var decoded = Decode( db, buffer, lod, section );
 				if ( _parts is not null && (decoded = MeshDecoder.KeepParts( decoded, _parts )) is null ) continue;
-				SheetOnSecondUv( decoded, graphs, section.MaterialId );
+				decoded = SheetOnSecondUv( decoded, graphs, section.MaterialId );
 				var vertices = StaticVertices( decoded, out var bounds );
 
 				if ( !materialOf.TryGetValue( section.MaterialId, out var material ) )
@@ -606,14 +620,14 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 	}
 
 	// Graphs that lay the section's own sheet out on its second UVs, the first tiling wear and detail: the sheet's goes first.
-	void SheetOnSecondUv( DecodedSection decoded, string[] graphs, int materialId )
+	DecodedSection SheetOnSecondUv( DecodedSection decoded, string[] graphs, int materialId )
 	{
 		if ( decoded.TexCoords1 is null || materialId < 0 || materialId >= graphs.Length
-			|| !ShaderWords.Names( graphs[materialId], Conventions.ShaderWords.SheetOnSecondUv ) ) return;
+			|| !ShaderWords.Names( graphs[materialId], Conventions.ShaderWords.SheetOnSecondUv ) ) return decoded;
 		// Second UVs left at one point (decals') hold no sheet.
 		var first = decoded.TexCoords1[0];
-		if ( decoded.TexCoords1.All( t => (t - first).LengthSquared < 1e-8f ) ) return;
-		(decoded.TexCoords0, decoded.TexCoords1) = (decoded.TexCoords1, decoded.TexCoords0);
+		if ( decoded.TexCoords1.All( t => (t - first).LengthSquared < 1e-8f ) ) return decoded;
+		return decoded.SwapUvs();
 	}
 
 	// Multiplies its colour map over what's below, instead of standing as an opaque white sheet.

@@ -24,6 +24,23 @@ public sealed class DecodedSection
 	public byte[] BoneWeights;   // 4 per vertex
 	public int[] Parts;
 	public int[] Indices;
+
+	/// <summary>The same section with its second UVs first.</summary>
+	public DecodedSection SwapUvs() => new()
+	{
+		MaterialName = MaterialName,
+		Positions = Positions,
+		Normals = Normals,
+		Tangents = Tangents,
+		TexCoords0 = TexCoords1,
+		TexCoords1 = TexCoords0,
+		LightmapUvs = LightmapUvs,
+		Colors = Colors,
+		BoneIndices = BoneIndices,
+		BoneWeights = BoneWeights,
+		Parts = Parts,
+		Indices = Indices,
+	};
 }
 
 /// <summary>

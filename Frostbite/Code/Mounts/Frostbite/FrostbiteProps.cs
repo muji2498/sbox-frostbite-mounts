@@ -29,33 +29,43 @@ public sealed class FrostbiteProps : Component
 	[Property] public List<Entry> Entries { get; set; } = new();
 
 	readonly List<GameObject> _spawned = new();
+	bool _started;
+
+	/// <summary>Adds an object, spawned at once if the level is playing already.</summary>
+	internal void Add( Entry entry )
+	{
+		Entries.Add( entry );
+		if ( _started ) Spawn( entry );
+	}
 
 	protected override void OnStart()
 	{
+		_started = true;
+		foreach ( var entry in Entries ) Spawn( entry );
+	}
+
+	void Spawn( Entry entry )
+	{
 		// Joining players get the host's props over the network.
-		if ( Networking.IsActive && !Networking.IsHost ) return;
-		foreach ( var entry in Entries )
+		if ( Networking.IsActive && !Networking.IsHost || Model.Load( entry.Model ) is not { IsError: false } model ) return;
+		var go = new GameObject( false, System.IO.Path.GetFileNameWithoutExtension( entry.Model ) );
+		go.WorldTransform = entry.Transform;
+		go.Tags.Add( "removable" );
+		var prop = go.AddComponent<Prop>();
+		prop.Model = model;
+		prop.StartAsleep = true;
+		// Without a hull of its own it gets a box of its bounds: a moving body's triangle mesh hits nothing.
+		if ( (model.Physics?.Parts?.Sum( p => p.Hulls.Count() ) ?? 0) == 0 )
 		{
-			if ( Model.Load( entry.Model ) is not { IsError: false } model ) continue;
-			var go = new GameObject( false, System.IO.Path.GetFileNameWithoutExtension( entry.Model ) );
-			go.WorldTransform = entry.Transform;
-			go.Tags.Add( "removable" );
-			var prop = go.AddComponent<Prop>();
-			prop.Model = model;
-			prop.StartAsleep = true;
-			// Without a hull of its own it gets a box of its bounds: a moving body's triangle mesh hits nothing.
-			if ( (model.Physics?.Parts?.Sum( p => p.Hulls.Count() ) ?? 0) == 0 )
-			{
-				var box = go.AddComponent<BoxCollider>();
-				box.Scale = model.Bounds.Size;
-				box.Center = model.Bounds.Center;
-				go.AddComponent<Rigidbody>();
-			}
-			if ( entry.Glow is { } glow ) go.AddComponent<FrostbiteGlow>().Color = glow;
-			go.NetworkSpawn( true, null );
-			if ( !entry.Loose && go.Components.Get<Rigidbody>() is { } body ) body.MotionEnabled = false;
-			_spawned.Add( go );
+			var box = go.AddComponent<BoxCollider>();
+			box.Scale = model.Bounds.Size;
+			box.Center = model.Bounds.Center;
+			go.AddComponent<Rigidbody>();
 		}
+		if ( entry.Glow is { } glow ) go.AddComponent<FrostbiteGlow>().Color = glow;
+		go.NetworkSpawn( true, null );
+		if ( !entry.Loose && go.Components.Get<Rigidbody>() is { } body ) body.MotionEnabled = false;
+		_spawned.Add( go );
 	}
 
 	protected override void OnDestroy()

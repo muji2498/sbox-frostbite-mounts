@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace FrostbiteMounts;
 
@@ -64,8 +66,8 @@ public sealed class FrostbiteWater : Component
 			_body.Material = stock.CreateCopy();
 		}
 		ApplyLook();
-		Bake();
 		Apply();
+		_ = Bake();
 	}
 
 	protected override void OnValidate() => ApplyLook();
@@ -186,12 +188,15 @@ public sealed class FrostbiteWater : Component
 		}
 	}
 
+	// Milliseconds a frame spent looking for the ground under it.
+	const double BakeBudget = 4;
+
 	// Bakes the water's depth near land: a coarse pass finds where it's shallow, and a fine one covers just that.
-	void Bake()
+	async Task Bake()
 	{
 		var half = _body.Size / 2;
 		// An ocean reaches past its size; the level is what matters.
-		var coarse = Sample( -half, _body.Size, 192, 192, out _ );
+		var (coarse, _) = await Sample( -half, _body.Size, 192, 192 );
 		float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
 		float wetMinX = float.MaxValue, wetMinY = float.MaxValue, wetMaxX = float.MinValue, wetMaxY = float.MinValue;
 		float cellX = _body.Size.x / 192, cellY = _body.Size.y / 192;
@@ -232,22 +237,30 @@ public sealed class FrostbiteWater : Component
 		float texel = MathF.Max( size.x, size.y ) / Resolution;
 		int w = Math.Clamp( (int)MathF.Ceiling( size.x / texel ), 2, Resolution );
 		int h = Math.Clamp( (int)MathF.Ceiling( size.y / texel ), 2, Resolution );
-		var depths = Sample( min, size, w, h, out int hits );
+		var (depths, hits) = await Sample( min, size, w, h );
 		if ( hits == 0 ) return;
 
 		_shore = Texture.Create( w, h, ImageFormat.R32F ).WithData( depths ).Finish();
 		_shoreRect = new Vector4( min.x, min.y, 1 / size.x, 1 / size.y );
 		Log.Info( $"{GameObject.Name}: shore baked {w}x{h} at {texel / 39.37f:0.0} m a texel" );
+		Apply();
 	}
 
 	// The water's depth in inches over a rectangle of its own plane (x forward, y left). Below zero is land; MaxDepth is open water.
-	float[] Sample( Vector2 min, Vector2 size, int w, int h, out int hits )
+	async Task<(float[] Depths, int Hits)> Sample( Vector2 min, Vector2 size, int w, int h )
 	{
+		var spent = Stopwatch.StartNew();
 		var depths = new float[w * h];
 		var transform = _body.WorldTransform.WithScale( 1 );
 		var up = transform.Rotation.Up;
-		hits = 0;
+		int hits = 0;
 		for ( int y = 0; y < h; y++ )
+		{
+			if ( spent.Elapsed.TotalMilliseconds > BakeBudget )
+			{
+				await Task.Frame();
+				spent.Restart();
+			}
 			for ( int x = 0; x < w; x++ )
 			{
 				var local = new Vector3( min.x + (x + 0.5f) * size.x / w, min.y + (y + 0.5f) * size.y / h, 0 );
@@ -266,6 +279,7 @@ public sealed class FrostbiteWater : Component
 				depths[y * w + x] = depth;
 				if ( depth < MaxDepth ) hits++;
 			}
-		return depths;
+		}
+		return (depths, hits);
 	}
 }

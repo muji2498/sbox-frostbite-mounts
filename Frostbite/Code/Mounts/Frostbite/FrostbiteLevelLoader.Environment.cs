@@ -9,7 +9,7 @@ namespace FrostbiteMounts;
 
 sealed partial class FrostbiteLevelLoader
 {
-	void AddLighting( GameObject root, LevelEnvironment environment )
+	void AddLighting( GameObject root, LevelEnvironment environment, FrostbiteSkyLight skyLight )
 	{
 		var sky = new GameObject( root, true, "Sky" );
 		var skyBox = sky.AddComponent<SkyBox2D>();
@@ -25,7 +25,6 @@ sealed partial class FrostbiteLevelLoader
 
 		var toSun = ToSun( environment );
 		sunObject.WorldRotation = Rotation.LookAt( -toSun );
-		var skyLight = FrostbiteSkyLight.Of( Host, environment );
 		var look = LookOf( environment, skyLight );
 		sun.LightColor = look.Sun;
 		sun.SkyColor = look.Ambient;

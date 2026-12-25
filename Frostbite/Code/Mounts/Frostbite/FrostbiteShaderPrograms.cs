@@ -102,11 +102,19 @@ public sealed class FrostbiteShaderPrograms : Component
 		_ = mount.PrepareAsync();
 	}
 
+	bool Listed => Pending.TryGetValue( Mount ?? "", out var listed ) && !listed.IsEmpty;
+
+	/// <summary>Whether what the level starts with has been taken from the list: what's listed from then on waits for the rest of the level.</summary>
+	internal bool HasBegun { get; private set; }
+
 	protected override void OnUpdate()
 	{
 		KeepRead();
+		if ( !Listed ) HasBegun = true;
 		if ( _running && _heartbeat > Stalled ) _running = false;
-		if ( !_running && (_batch is { Count: > 0 } || Pending.TryGetValue( Mount ?? "", out var listed ) && !listed.IsEmpty)
+		// What comes in as the level plays is compiled together, once it's all in: a copy of a shader takes about as long
+		// however few it holds, and what each one holds is the same every time, so it's compiled once ever.
+		if ( !_running && (_batch is { Count: > 0 } || Listed && (!HasBegun || Components.Get<FrostbiteStreaming>() is not { Done: false }))
 			&& Sandbox.Mounting.Directory.Get( Mount ) is FrostbiteGameMount { Database: not null } ) _ = Run( Pending.GetOrAdd( Mount, _ => new() ) );
 		ShowStatus();
 	}
@@ -133,6 +141,7 @@ public sealed class FrostbiteShaderPrograms : Component
 			await Task.Frame();
 			var entries = _batch ??= new List<Entry>();
 			while ( queue.TryDequeue( out var entry ) ) entries.Add( entry );
+			HasBegun = true;
 
 			// Translated off the main thread, once a shader and its parameters.
 			int done = 0;
@@ -266,17 +275,19 @@ public sealed class FrostbiteShaderPrograms : Component
 			if ( !IsValid || mount.Database != db ) return null;
 			for ( int i = 0; i < planes.Length; i++ ) loaded[MoviePlanes.All[i]] = planes[i];
 		}
-		using var ahead = db.DecodeAhead( db.ReadsOfTextures( wanted ) );
+		using var ahead = db.ReadTexturesAhead( wanted.Where( name => !mount.HasLoaded( name ) ).ToList(), FrostbiteStreaming.Budget );
 		var spent = System.Diagnostics.Stopwatch.StartNew();
-		foreach ( var name in wanted )
+		while ( !ahead.Finished )
 		{
-			loaded[name] = mount.LoadTexture( name, true );
-			if ( spent.Elapsed.TotalMilliseconds < LoadBudget ) continue;
+			bool ready = ahead.TryTake( out var name );
+			if ( ready ) loaded[name] = mount.LoadTexture( name, true );
+			if ( ready && spent.Elapsed.TotalMilliseconds < LoadBudget ) continue;
 			_heartbeat = 0;
 			await Task.Frame();
 			if ( !IsValid || mount.Database != db ) return null;
 			spent.Restart();
 		}
+		foreach ( var name in wanted ) if ( !loaded.ContainsKey( name ) ) loaded[name] = mount.LoadTexture( name, true );
 		return loaded;
 	}
 
@@ -366,7 +377,11 @@ public sealed class FrostbiteShaderPrograms : Component
 
 	void ShowStatus()
 	{
-		if ( string.IsNullOrEmpty( _status ) || _begun < ShownAfter )
+		var (status, detail, progress) = (_begun < ShownAfter ? "" : _status, _detail, _progress);
+		// With no shaders to see to, how much of the level is in.
+		if ( string.IsNullOrEmpty( status ) && Components.Get<FrostbiteStreaming>() is { Done: false } streaming )
+			(status, detail, progress) = (streaming.Status, "", streaming.Progress);
+		if ( string.IsNullOrEmpty( status ) )
 		{
 			if ( _screen.IsValid() ) _screen.Destroy();
 			_screen = null;
@@ -382,10 +397,10 @@ public sealed class FrostbiteShaderPrograms : Component
 		}
 		if ( _card is null && _screen.GetComponent<ScreenPanel>()?.GetPanel() is { } root ) BuildCard( root );
 		if ( _card is null ) return;
-		_title.Text = _status;
-		_subtitle.Text = _detail;
+		_title.Text = status;
+		_subtitle.Text = detail;
 		_spinner.Style.Set( "transform", $"rotate( {RealTime.Now * 300 % 360:F1}deg )" );
-		_bar.Style.Width = Length.Percent( Math.Clamp( _progress, 0, 1 ) * 100 );
+		_bar.Style.Width = Length.Percent( Math.Clamp( progress, 0, 1 ) * 100 );
 		// Faded while the mouse is over it, to show what's behind; it takes no input, so it's the box that's checked.
 		float target = _card.Box.Rect.IsInside( Mouse.Position ) ? HoveredOpacity : 1;
 		_opacity = MathX.Approach( _opacity, target, RealTime.Delta * 6 );

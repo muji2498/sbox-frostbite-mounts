@@ -9,6 +9,33 @@ namespace Frostbite;
 
 public sealed partial class AssetDatabase
 {
+	/// <summary>The largest mip of a texture that's drawn.</summary>
+	public int DrawnMip( string name, Resources.TextureResource header ) => header.MipWithin( Conventions.MaxSizeFor( name ) );
+
+	/// <summary>A texture's texels from one of its mips on, and the header they go with. The larger mips are most of its data, and are left unread.</summary>
+	public (Resources.TextureResource Header, byte[] Data) ReadTexels( Resources.TextureResource header, int mip ) =>
+		PartFrom( header, mip ) is { } part ? (header.From( mip ), TakeAhead( part ) ?? Decode( part )) : (header, GetChunkData( header.ChunkId ));
+
+	// A chunk from some way into it on.
+	readonly record struct ChunkPart( Guid Id, long From );
+
+	// Null for all of it. A cube has all of a face's mips before the next one's, so it's read whole.
+	static ChunkPart? PartFrom( Resources.TextureResource header, int mip ) =>
+		mip > 0 && header.Type is Resources.TextureType.TT_2d or Resources.TextureType.TT_2dArray && header.OffsetOf( mip ) is > 0 and var from ? new ChunkPart( header.ChunkId, from ) : null;
+
+	/// <summary>A texture's data likewise, read for itself: what's been read ahead stays for whoever loads the texture.</summary>
+	public (Resources.TextureResource Header, byte[] Data) ReadOwnTexels( Resources.TextureResource header, int mip ) =>
+		PartFrom( header, mip ) is { } part ? (header.From( mip ), Decode( part )) : (header, Decode( (object)header.ChunkId ));
+
+	byte[] Decode( ChunkPart part )
+	{
+		if ( !Chunks.TryGetValue( part.Id, out var chunk ) ) return null;
+		if ( chunk.End is { } end && part.From >= end.Offset ) return FileSystem.GetDataFrom( end.Data, part.From - end.Offset, out _, out _ );
+		var data = FileSystem.GetDataFrom( chunk.Data, part.From, out int storedBefore, out long decodedBefore );
+		LearnEnd( chunk, storedBefore, decodedBefore );
+		return data;
+	}
+
 	Dictionary<Guid, string> _textureByInstanceGuid;
 	readonly object _textureIndexLock = new();
 

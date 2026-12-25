@@ -7,8 +7,11 @@ namespace Frostbite.Resources;
 /// </summary>
 public static class TextureDecoder
 {
+	// How wide a mip is read for what a texture is on average.
+	const int DecodedSize = 64, EndpointsSize = 128;
+
 	// The first mip no wider than size, as rgba rows with values as stored (no sRGB decode); null for formats it doesn't read.
-	public static (int Width, int Height, float[] Rgba)? Decode( TextureResource header, byte[] data, int size = 64 )
+	public static (int Width, int Height, float[] Rgba)? Decode( TextureResource header, byte[] data, int size = DecodedSize )
 	{
 		if ( data is null || header.Type is not (TextureType.TT_2d or TextureType.TT_2dArray) ) return null;
 		int mips = Math.Max( 1, (int)header.MipCount );
@@ -59,6 +62,14 @@ public static class TextureDecoder
 		return (w, h, rgba);
 	}
 
+	/// <summary>The first mip <see cref="Stats"/> reads.</summary>
+	public static int StatsMip( TextureResource header )
+	{
+		int mip = 0;
+		while ( mip < header.MipCount - 1 && Math.Max( 1, header.Width >> mip ) > (header.Format == TexFormat.BC7 ? EndpointsSize : DecodedSize) ) mip++;
+		return mip;
+	}
+
 	public static (float[] Mean, float[] Deviation)? Stats( TextureResource header, byte[] data )
 	{
 		if ( (header.Format == TexFormat.BC7 ? Endpoints( header, data ) : Decode( header, data )) is not { } image ) return null;
@@ -76,6 +87,24 @@ public static class TextureDecoder
 		return (m, d);
 	}
 
+	/// <summary>The mean colour, linear, of the largest mip's row some way (0 to 1) down it; null for formats it doesn't read.</summary>
+	public static Vector3? RowMean( TextureResource header, byte[] data, float down )
+	{
+		if ( data is null || header.Format != TexFormat.BC6H || header.Type != TextureType.TT_2d ) return null;
+		int row = Math.Clamp( (int)(down * header.Height), 0, header.Height - 1 );
+		int across = (header.Width + 3) / 4, start = row / 4 * across * Bc6h.BlockSize;
+		if ( start + across * Bc6h.BlockSize > data.Length ) return null;
+		Span<float> block = stackalloc float[48];
+		var sum = Vector3.Zero;
+		for ( int x = 0; x < header.Width; x++ )
+		{
+			if ( x % 4 == 0 ) Bc6h.Decode( data.AsSpan( start + x / 4 * Bc6h.BlockSize, Bc6h.BlockSize ), block );
+			int at = (row % 4 * 4 + x % 4) * 3;
+			sum += new Vector3( block[at], block[at + 1], block[at + 2] );
+		}
+		return sum / header.Width;
+	}
+
 	// BC7: subsets, then the bits of the partition, rotation, index selection, colour, alpha, each endpoint's own low bit
 	// and each subset's shared one, by mode.
 	static readonly int[][] Bc7Modes =
@@ -86,7 +115,7 @@ public static class TextureDecoder
 
 	// A BC7 mip no wider than size as the endpoints its blocks' colours run between, a row of six a block: enough for
 	// what a texture is on average, without which texel is where between them.
-	static (int Width, int Height, float[] Rgba)? Endpoints( TextureResource header, byte[] data, int size = 128 )
+	static (int Width, int Height, float[] Rgba)? Endpoints( TextureResource header, byte[] data, int size = EndpointsSize )
 	{
 		const int Block = 16, Each = 6;
 		if ( data is null || header.Type is not (TextureType.TT_2d or TextureType.TT_2dArray) ) return null;

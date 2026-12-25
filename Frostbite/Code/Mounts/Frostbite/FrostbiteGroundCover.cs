@@ -48,6 +48,7 @@ public sealed class FrostbiteGroundCover : Component
 	internal static Cover Read( FrostbiteGameMount host, Frostbite.AssetDatabase db, string level, string terrain, ScatterQuality quality, IReadOnlyList<TerrainPatch> patches = null )
 	{
 		if ( db.Formats.TerrainScatter is null || TerrainScatterer.Read( db, terrain, level, quality, patches ) is not { } scatterer ) return null;
+		foreach ( var mesh in scatterer.Meshes ) db.Formats.Materials.LoadShadersOf( db, mesh.Mesh );
 		return new Cover( scatterer, TerrainGround.Under( db, terrain, level, scatterer.Meshes.Select( m => m.Layer ), t => FrostbiteMaterials.TextureInfo( host, t )?.Mean ) );
 	}
 

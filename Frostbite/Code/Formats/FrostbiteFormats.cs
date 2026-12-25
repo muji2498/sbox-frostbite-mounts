@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Frostbite.Dxbc;
 using Frostbite.Ebx;
 using Frostbite.FileSystem;
@@ -77,6 +78,9 @@ public interface IMaterialSource
 	// Opens what a level's meshes are drawn with, before any of them load.
 	void LoadShaders( AssetDatabase db, string level ) { }
 
+	// Opens what a mesh is drawn with where that's in another level's shaders.
+	void LoadShadersOf( AssetDatabase db, string meshName ) { }
+
 	// The resources Open reads for a mesh, so that they can be read ahead.
 	IEnumerable<ResAssetInfo> Reads( AssetDatabase db, string meshName ) => Array.Empty<ResAssetInfo>();
 
@@ -138,6 +142,23 @@ public interface IMaterialSource
 
 	// Diffuse textures named by a level's variation databases, keyed by the caller's index for each variation hash.
 	Dictionary<int, string> VariationDiffuses( AssetDatabase db, string levelFolder, IReadOnlyDictionary<long, int> wanted ) => new();
+}
+
+/// <summary>Which of the textures a material's parameters name are the maps it's drawn with.</summary>
+public static class NamedMaps
+{
+	public static string Color( Dictionary<string, string> named ) => Of( named, "Diffuse", "DiffuseAlpha", "TextureDiffuse", "DiffuseMap" );
+	public static string Normal( Dictionary<string, string> named ) => Of( named, "Normal", "TextureNormal", "NormalMap" );
+
+	/// <summary>The texture of the first parameter there is, else of one whose name ends in the first name.</summary>
+	public static string Of( Dictionary<string, string> named, params string[] names )
+	{
+		foreach ( var name in names )
+			if ( named.TryGetValue( name, out var texture ) ) return texture;
+		var suffix = names[0];
+		return named.Where( kv => kv.Key.EndsWith( suffix, StringComparison.OrdinalIgnoreCase ) && !kv.Key.StartsWith( "Negative", StringComparison.OrdinalIgnoreCase ) && !kv.Key.StartsWith( "Break", StringComparison.OrdinalIgnoreCase ) && !kv.Key.StartsWith( "Destr", StringComparison.OrdinalIgnoreCase ) && !kv.Key.Contains( "Detail", StringComparison.OrdinalIgnoreCase ) )
+			.OrderBy( kv => kv.Key, StringComparer.OrdinalIgnoreCase ).Select( kv => kv.Value ).FirstOrDefault();
+	}
 }
 
 public interface IMeshMaterials

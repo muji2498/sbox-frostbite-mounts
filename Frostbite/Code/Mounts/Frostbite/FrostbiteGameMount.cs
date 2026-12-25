@@ -37,6 +37,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		ReleaseGameContent();
 		FrostbiteModelLoader.Release( Ident );
 		LiveResources.Release( Ident );
+		FrostbiteLevelLoader.Release( Ident );
 		FrostbiteShaderPrograms.Release( Ident );
 		FrostbiteGroundCover.Release( Ident );
 		_text = null; _textLoaded = false;
@@ -48,6 +49,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 			Log = s => Log.Info( s ),
 			LoadCache = key => Cache.TryGet( key, out var bytes ) ? bytes : null,
 			RunOnWorker = work => GameTask.RunInThreadAsync( work ),
+			TextureInfo = texture => FrostbiteMaterials.TextureInfo( this, texture ),
 			SaveCache = ( key, bytes ) => Cache.Set( key, bytes ),
 		};
 
@@ -83,7 +85,8 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		}
 
 		long assets = watch.ElapsedMilliseconds;
-		var extra = RegisterGameContent( context );
+		string extra;
+		using ( Database.KeepReads( "mount" ) ) extra = RegisterGameContent( context );
 		Log.Info( $"{Title}: registered {models} models, {textures} textures{extra} in {watch.ElapsedMilliseconds} ms ({assets} ms for models and textures)" );
 
 		IsMounted = true;
@@ -154,6 +157,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		FrostbiteGlass.Release( Ident );
 		// A model that's yet to be collected has to be read again all the same: reading it is what lists its parts and glass.
 		LiveResources.Release( Ident );
+		FrostbiteLevelLoader.Release( Ident );
 		FrostbiteShaderPrograms.ReleaseListed( Ident );
 		FrostbiteGroundCover.Release( Ident );
 		FrostbiteMovie.Release( Ident );
@@ -168,6 +172,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		ReleaseGameContent();
 		FrostbiteModelLoader.Release( Ident );
 		LiveResources.Release( Ident );
+		FrostbiteLevelLoader.Release( Ident );
 		FrostbiteShaderPrograms.Release( Ident );
 		FrostbiteGroundCover.Release( Ident );
 		_text = null; _textLoaded = false;
@@ -191,6 +196,9 @@ public abstract class FrostbiteGameMount : BaseGameMount
 	static KeyStore _cache;
 	// The engine's global cache: it may be cleared at any time, and everything in it can be rebuilt.
 	static KeyStore Cache => _cache ??= KeyStore.CreateGlobalCache();
+
+	/// <summary>Whether a texture is loaded and still in use. Any thread will do.</summary>
+	internal bool HasLoaded( string texture ) => LiveResources.Has( $"mount://{Ident}/{texture}.vtex" );
 
 	/// <summary>A texture by name; one that's an array only for what reads it as <paramref name="array"/>.</summary>
 	internal Texture LoadTexture( string name, bool array = false )

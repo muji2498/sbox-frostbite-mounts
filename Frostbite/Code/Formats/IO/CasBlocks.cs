@@ -91,6 +91,38 @@ public static class CasBlocks
 		return decoded;
 	}
 
+	/// <summary>Decodes a stream from some way into what it holds on, passing over the blocks before that: how long they are is told too.</summary>
+	public static byte[] DecodeFrom( byte[] src, long from, out int storedBefore, out long decodedBefore )
+	{
+		var r = new DataReader( src );
+		var blocks = new List<Block>();
+		(storedBefore, decodedBefore) = (0, 0);
+		int size = 0;
+		while ( !r.Eof )
+		{
+			var block = NextBlock( r );
+			if ( blocks.Count == 0 && decodedBefore + block.DecodedSize <= from ) { decodedBefore += block.DecodedSize; storedBefore = r.Offset; continue; }
+			blocks.Add( block );
+			size += block.DecodedSize;
+		}
+
+		int skipped = (int)Math.Min( from - decodedBefore, size );
+		var decoded = new byte[size - skipped];
+		int at = -skipped;
+		foreach ( var block in blocks )
+		{
+			if ( at >= 0 ) Decode( src, block, decoded, at );
+			else
+			{
+				var whole = new byte[block.DecodedSize];
+				Decode( src, block, whole, 0 );
+				Buffer.BlockCopy( whole, -at, decoded, 0, Math.Max( 0, whole.Length + at ) );
+			}
+			at += block.DecodedSize;
+		}
+		return decoded;
+	}
+
 	/// <summary>The size of the next block decoded, and with its headers as it's stored. The reader stays where it is.</summary>
 	public static (int Decompressed, int Stored) BlockSize( DataReader r )
 	{

@@ -164,7 +164,7 @@ public sealed class FrostbiteStructure : Component, Component.IDamageable
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastBreak( string key, int[] pieces, Vector3 at ) => _ = Find( key )?.Lose( pieces, at );
+	static void BroadcastBreak( string key, int[] pieces, Vector3 at ) => FrostbiteStreaming.Tell( () => Find( key ), building => _ = building.Lose( pieces, at ) );
 
 	async Task Lose( int[] pieces, Vector3 at )
 	{
@@ -200,15 +200,30 @@ public sealed class FrostbiteStructure : Component, Component.IDamageable
 		return true;
 	}
 
-	// Reads its pieces and all that comes with their breaking while the level loads: it takes far too long at the first hit.
-	internal static void ReadAhead( FrostbiteGameMount mount, LevelStructure data, string mesh, uint variation )
+	// The meshes it breaks into, its own first, each with what reads the models made of it, one at a time. They're read
+	// before it can break: it takes far too long at the first hit.
+	internal static IEnumerable<(string Mesh, Func<IEnumerable<Model>> Read)> MeshesOf( FrostbiteGameMount mount, LevelStructure data, string mesh, uint variation )
 	{
-		FrostbiteModelLoader.ReadPlacedParts( mount, mesh, Enumerable.Range( 0, data.Pieces.Length ), variation );
+		yield return (mesh, () => FrostbiteModelLoader.PlacedParts( mount, mesh, Enumerable.Range( 0, data.Pieces.Length ), variation ));
 		foreach ( var debris in data.Debris.Concat( data.Pieces.SelectMany( p => p.Leaves ).Select( l => l.Falling ) ).Where( d => d is not null ).DistinctBy( d => d.Mesh ) )
-			FrostbiteModelLoader.ReadParts( mount, debris.Mesh, debris.Parts );
-		foreach ( var left in data.Pieces.SelectMany( p => p.Leaves ).Where( l => l.Falling is null ).Select( l => l.Mesh ).Distinct() ) Model.Load( PathOf( mount.Ident, left ) );
-		foreach ( var sound in data.Pieces.Select( p => p.Sound ).Where( s => s is not null ).Distinct() ) SoundFile.Load( SoundPathOf( mount.Ident, sound ) );
-		foreach ( var effect in data.Pieces.SelectMany( p => p.Effects ).Select( e => e.Effect ).Distinct() ) FrostbiteEffect.ReadAhead( mount, effect );
+			yield return (debris.Mesh, () => FrostbiteModelLoader.PartsOf( mount, debris.Mesh, debris.Parts ));
+		foreach ( var left in data.Pieces.SelectMany( p => p.Leaves ).Where( l => l.Falling is null ).Select( l => l.Mesh ).Distinct() )
+			yield return (left, () => new[] { Model.Load( PathOf( mount.Ident, left ) ) });
+	}
+
+	// Reads what's heard and seen as it breaks, one at a time, giving each one's name.
+	internal static IEnumerable<string> EffectsOf( FrostbiteGameMount mount, LevelStructure data )
+	{
+		foreach ( var sound in data.Pieces.Select( p => p.Sound ).Where( s => s is not null ).Distinct() )
+		{
+			SoundFile.Load( SoundPathOf( mount.Ident, sound ) );
+			yield return sound;
+		}
+		foreach ( var effect in data.Pieces.SelectMany( p => p.Effects ).Select( e => e.Effect ).Distinct() )
+		{
+			FrostbiteEffect.ReadAhead( mount, effect );
+			yield return effect;
+		}
 	}
 
 	static string PathOf( string mount, string mesh ) => $"mount://{mount}/{mesh}.vmdl";

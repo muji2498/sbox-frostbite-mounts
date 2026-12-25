@@ -59,9 +59,27 @@ u32be 1, u32be 0, u32be header section size, u32be data section size, then:
   over), decoding to the entries' data back to back, ebx then res then chunks.
 
 A bundle new in the patch is a delta against nothing (the expansions' weapons, XP3's knives). Headers are rebuilt
-while indexing (1365 bundles, ~3 s); data is decoded per entry, each op's output sized from block headers so an
+while indexing (1365 bundles); data is decoded per entry, each op's output sized from block headers so an
 entry only decodes its own blocks. A bundle can carry part of a chunk (a texture's smallest mips, `logicalOffset`
 set) while the whole chunk lives in a chunks superbundle: the whole copy wins.
+
+## Reading fast
+
+A level is thousands of small assets scattered over tens of gigabytes, so on a hard drive finding them takes far longer than
+reading them. What was found is kept in the cache the mount is given (the engine's, which can be cleared at any time):
+
+- **The index** (`AssetDatabase.Index.cs`) - every asset's name and place, under a fingerprint of the files that list
+  them, so an update of the game reads them afresh.
+- **Small reads** (`AssetDatabase.Kept.cs`) - while a `KeepReads` session is open, the ebx and resources up to 1 MB that are
+  read are held, and saved together under the session's name: a level, or the mount's own start.
+- **Where a texture's drawn part starts** - mips above the size drawn are most of a texture's data. The first read of a
+  chunk finds which of its blocks the drawn part starts at, and later ones read from there (`AssetDatabase.Textures.cs`).
+- **How far a delta-patched bundle was walked** (`PatchedBundle.cs`) - where its entries' blocks are is only known by going
+  through what's before them, so it goes as far as it's asked to, and goes on from there.
+
+What isn't kept is read ahead (`AssetDatabase.Ahead.cs`): worker threads take meshes a few dozen at a time, fetch their data
+in the order it lies on the disk, decode it, and give each mesh out once all it reads is there, so the main thread never
+waits for the game's files.
 
 ## FrostbiteExplorer commands
 

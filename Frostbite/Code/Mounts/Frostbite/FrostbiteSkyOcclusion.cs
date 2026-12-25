@@ -39,49 +39,74 @@ public sealed class FrostbiteSkyOcclusion : Component
 
 	Texture[] _maps;
 
-	protected override void OnStart()
+	protected override void OnStart() => Redraw();
+
+	bool _drawing, _again;
+
+	/// <summary>Draws the maps, over again if more of the level has come in since.</summary>
+	internal void Redraw()
 	{
 		if ( Area.Size.x <= 0 || Area.Size.y <= 0 ) return;
-		_ = Build();
+		if ( _drawing ) _again = true;
+		else _ = Build();
 	}
 
 	protected override void OnDestroy()
 	{
 		Scene?.RenderAttributes.Set( "FrostbiteSkyOcclusion", 0f );
-		if ( _maps is null ) return;
-		foreach ( var map in _maps ) map?.Dispose();
+		Release( _maps );
 		_maps = null;
+	}
+
+	static void Release( Texture[] maps )
+	{
+		if ( maps is null ) return;
+		foreach ( var map in maps ) map?.Dispose();
 	}
 
 	async Task Build()
 	{
-		// The level's renderers are all in place once the first frame has drawn.
-		await Task.Frame();
-		if ( !IsValid ) return;
-
-		var started = DateTime.UtcNow;
+		_drawing = true;
+		var maps = new Texture[Maps];
+		double spent = 0;
 		var holder = new GameObject( Scene, false, "Sky Occlusion Camera" ) { Flags = GameObjectFlags.NotSaved | GameObjectFlags.Hidden };
 		try
 		{
 			var camera = holder.Components.Create<CameraComponent>( false );
 			camera.IsMainCamera = false;
 			camera.Orthographic = true;
-			holder.Enabled = true;
 
-			_maps = new Texture[Maps];
 			for ( int i = 0; i < Maps; i++ )
 			{
+				// The level's renderers are all in place once the first frame has drawn. Then one a frame: each is drawn and
+				// read back while the game waits.
+				await Task.Frame();
+				if ( !IsValid ) return;
+				var started = DateTime.UtcNow;
 				var toSky = i == 0 ? Vector3.Up : Rotation.FromYaw( 45 + 360f * (i - 1) / Around ) * (Rotation.FromPitch( -Elevation ) * Vector3.Forward);
-				_maps[i] = Draw( camera, toSky, i );
+				holder.Enabled = true;
+				// All of the level, whatever the player's camera is far from.
+				int map = i;
+				if ( Components.Get<FrostbiteLods>() is { } lods ) lods.WithAllShown( () => maps[map] = Draw( camera, toSky, map ) );
+				else maps[map] = Draw( camera, toSky, map );
+				holder.Enabled = false;
+				spent += (DateTime.UtcNow - started).TotalMilliseconds;
 			}
+			(maps, _maps) = (_maps, maps);
 		}
 		finally
 		{
-			holder.Destroy();
+			// Those they take the place of, or what there is of them if the level has gone.
+			Release( maps );
+			if ( holder.IsValid() ) holder.Destroy();
+			_drawing = false;
 		}
 
 		Scene.RenderAttributes.Set( "FrostbiteSkyOcclusion", 1f );
-		Log.Info( $"Frostbite: sky occlusion for {Area.Size.x / 39.37f:0} x {Area.Size.y / 39.37f:0} m in {(DateTime.UtcNow - started).TotalMilliseconds:0} ms" );
+		Log.Info( $"Frostbite: sky occlusion for {Area.Size.x / 39.37f:0} x {Area.Size.y / 39.37f:0} m in {spent:0} ms" );
+		if ( !_again ) return;
+		_again = false;
+		_ = Build();
 	}
 
 	// Draws the play area's depth as seen looking down from toSky, and hands the shaders a map of how far along it, from a

@@ -45,7 +45,7 @@ sealed partial class FrostbiteModelLoader
 				var section = lod.Sections[s];
 				if ( string.IsNullOrEmpty( section.MaterialName ) || section.PrimitiveCount == 0 || section.VertexCount == 0 || !section.IsTriangles || !materials.Shows( section ) ) continue;
 				var decoded = db.DecodeSection( buffer, lod, section );
-				SheetOnSecondUv( decoded, graphs, section.MaterialId );
+				decoded = SheetOnSecondUv( decoded, graphs, section.MaterialId );
 				var vertices = StaticVertices( decoded, out var bounds );
 				for ( int i = 0; i < vertices.Length; i++ )
 				{

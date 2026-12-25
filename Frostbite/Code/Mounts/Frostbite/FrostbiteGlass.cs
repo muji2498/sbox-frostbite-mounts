@@ -117,7 +117,7 @@ public sealed class FrostbiteGlass : Component, Component.IDamageable
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastBreak( string key, Vector3 at, Vector3 direction ) => Find( key )?.Break( at, direction );
+	static void BroadcastBreak( string key, Vector3 at, Vector3 direction ) => FrostbiteStreaming.Tell( () => Find( key ), pane => pane.Break( at, direction ) );
 
 	internal void Restore()
 	{

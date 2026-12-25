@@ -150,6 +150,8 @@ public readonly struct Sha1 : IEquatable<Sha1>
 		_c = BitConverter.ToUInt32( buffer, offset + 16 );
 	}
 
+	public void Write( System.IO.BinaryWriter to ) { to.Write( _a ); to.Write( _b ); to.Write( _c ); }
+
 	public bool IsZero => _a == 0 && _b == 0 && _c == 0;
 
 	public bool Equals( Sha1 other ) => _a == other._a && _b == other._b && _c == other._c;
