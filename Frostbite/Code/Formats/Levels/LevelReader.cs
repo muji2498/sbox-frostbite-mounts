@@ -180,9 +180,13 @@ public sealed partial class LevelReader
 		var outerBlueprint = _blueprint;
 		_blueprint = partition.Root?["Name"] as string ?? _blueprint;
 		var outerValues = ReadInterfaceValues( world, parent );
-		var outerBindings = ReadLogic( partition, world, parent );
 		var outerWorld = _currentWorld;
+		var outerSpawned = _spawnedAtStart;
+		var outerSpawnedGuids = _spawnedAtStartGuids;
 		_currentWorld = world;
+		_spawnedAtStart = new( ReferenceEqualityComparer.Instance );
+		_spawnedAtStartGuids = new();
+		var outerBindings = ReadLogic( partition, world, parent );
 		KeepWorld( world );
 		ReadConnections( partition, world );
 		KeepLinks( world, parent );
@@ -208,6 +212,7 @@ public sealed partial class LevelReader
 		{
 			_blueprintStack.RemoveAt( _blueprintStack.Count - 1 );
 			_door = outer; _bindings = outerBindings; _currentWorld = outerWorld; _blueprint = outerBlueprint; _fieldValues = outerValues;
+			_spawnedAtStart = outerSpawned; _spawnedAtStartGuids = outerSpawnedGuids;
 		}
 	}
 
