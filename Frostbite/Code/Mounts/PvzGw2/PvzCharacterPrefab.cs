@@ -152,7 +152,7 @@ sealed class PvzCharacterPrefab( PvzCharacterPrefab.Spec spec ) : ResourceLoader
 
 		var builder = new PrefabBuilder().WithName( Path )
 			.WithMetadata( "Title", spec.Title )
-			.WithMetadata( "Group", $"{Host.Title} ({spec.Team})" );
+			.WithMetadata( "Group", Host.Title );
 
 		using ( builder.Scope() )
 		{

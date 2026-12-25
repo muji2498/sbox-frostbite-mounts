@@ -34,7 +34,9 @@ public sealed class Mount : FrostbiteGameMount
 		int count = 0;
 		foreach ( var (spec, meshes) in PvzCharacterPrefab.Available( Database ) )
 		{
-			context.Add( ResourceType.PrefabFile, spec.Path, new PvzCharacterPrefab( spec, meshes ) );
+			var prefab = new PvzCharacterPrefab( spec, meshes );
+			prefab.Tags.Add( "npc" );
+			context.Add( ResourceType.PrefabFile, spec.Path, prefab );
 			count++;
 		}
 		return count;
