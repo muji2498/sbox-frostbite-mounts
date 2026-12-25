@@ -183,20 +183,15 @@ public abstract partial class CasFileSystemBase : IFrostbiteFileSystem
 	}
 
 	// Reads entries in disk order so the OS file cache holds them when they're read for real; scattered reads cost far more on a hard drive.
-	public long Prefetch( IEnumerable<DataRef> refs )
+	public void Prefetch( IEnumerable<DataRef> refs, System.Threading.CancellationToken stop = default )
 	{
 		var spans = new List<(int File, long Offset, int Size)>();
 		foreach ( var data in refs )
-		{
-			if ( data.InPatchedBundle ) continue;
-			if ( data.IsRaw ) { spans.Add( (data.File, data.Offset, data.Size) ); continue; }
-			if ( !data.IsPatched && !CasPatches.ContainsKey( data.Sha1 ) && CasEntries.TryGetValue( data.Sha1, out var loc ) ) spans.Add( loc );
-		}
+			if ( Placed( data ) is { IsRaw: true } at ) spans.Add( (at.File, at.Offset, at.Size) );
 		spans.Sort( ( a, b ) => a.File != b.File ? a.File.CompareTo( b.File ) : a.Offset.CompareTo( b.Offset ) );
 
 		const long Gap = 256 * 1024, MaxRead = 8 * 1024 * 1024;
-		long total = 0;
-		for ( int i = 0; i < spans.Count; )
+		for ( int i = 0; i < spans.Count && !stop.IsCancellationRequested; )
 		{
 			var (file, start, size) = spans[i];
 			long end = start + size;
@@ -205,10 +200,8 @@ public abstract partial class CasFileSystemBase : IFrostbiteFileSystem
 			for ( ; j < spans.Count && spans[j].File == file && spans[j].Offset - end <= Gap && spans[j].Offset + spans[j].Size - start <= MaxRead; j++ )
 				end = Math.Max( end, spans[j].Offset + spans[j].Size );
 			ReadRaw( file, start, (int)(end - start) );
-			total += end - start;
 			i = j;
 		}
-		return total;
 	}
 
 	protected readonly List<PatchedBundle> PatchedBundles = new();

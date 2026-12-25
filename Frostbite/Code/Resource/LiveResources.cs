@@ -20,6 +20,9 @@ static class LiveResources
 		return loaded;
 	}
 
+	/// <summary>Whether the resource at a path is still in use.</summary>
+	public static bool Has( string path ) => Known.TryGetValue( path, out var known ) && known.TryGetTarget( out var live ) && live.IsValid;
+
 	/// <summary>Forgets what a mount loaded, for one that's going away or reading its game afresh.</summary>
 	public static void Release( string mount )
 	{

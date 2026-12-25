@@ -137,7 +137,7 @@ sealed partial class FrostbiteMaterials
 		var variation = _sources.Named( section );
 		LoadProfile.Add( "  variation db", t );
 		// A camo shader, a soldier's say: its Diffuse is a mask, the colour is the ColorMask.
-		var diffuse = (UsesColorMask ? Parameter( variation, "ColorMask" ) : null) ?? Parameter( variation, "Diffuse", "DiffuseAlpha", "TextureDiffuse", "DiffuseMap" );
+		var diffuse = (UsesColorMask ? NamedMaps.Of( variation, "ColorMask" ) : null) ?? NamedMaps.Color( variation );
 		if ( diffuse is not null && _host.LoadTexture( diffuse ) is { } diffuseTex )
 		{
 			var diffuseSuffix = Classify( diffuse ).Suffix;
@@ -147,15 +147,15 @@ sealed partial class FrostbiteMaterials
 			material.Set( "g_flSmoothnessInAlpha", diffuseSuffix is "cs" or "cso" ? 1f : 0f );
 			material.Set( "g_flAlphaTest", diffuseSuffix is "ca" ? 1f : 0f );
 			CutLeaves( material, diffuse, diffuseSuffix );
-			if ( Parameter( variation, "Normal", "TextureNormal", "NormalMap" ) is { } normalName ) SetNormal( material, normalName, Classify( normalName ).Suffix );
+			if ( NamedMaps.Normal( variation ) is { } normalName ) SetNormal( material, normalName, Classify( normalName ).Suffix );
 			if ( material.GetTexture( "g_tNormal" ) is null ) SetFlatNormal( material );
 			// Guns' specular maps (gloss, specular, cavity) shine where the finish is worn through.
-			if ( IsWeapon && Parameter( variation, "Specular" ) is { } specularName && _host.LoadTexture( specularName ) is { } specular )
+			if ( IsWeapon && NamedMaps.Of( variation, "Specular" ) is { } specularName && _host.LoadTexture( specularName ) is { } specular )
 			{
 				material.Set( "g_tSpecular", specular );
 				material.Set( "g_flSpecularMap", 1f );
 			}
-			if ( !IsWeapon && _db.Conventions.SmoothnessMapParameter is { } smoothnessParameter && Parameter( variation, smoothnessParameter ) is { } smoothnessName )
+			if ( !IsWeapon && _db.Conventions.SmoothnessMapParameter is { } smoothnessParameter && NamedMaps.Of( variation, smoothnessParameter ) is { } smoothnessName )
 				SetSmoothness( material, smoothnessName );
 			SetPaint( material, section, diffuse );
 			// The material's own shader, once the level's are compiled, in place of what the maps above give.
@@ -331,15 +331,6 @@ sealed partial class FrostbiteMaterials
 	static Texture White => _white is { IsValid: true } ? _white : _white = Texture.Create( 1, 1 ).WithData( new byte[] { 255, 255, 255, 255 } ).Finish();
 	static Texture _white;
 	static Texture Grey => _grey is { IsValid: true } ? _grey : _grey = Texture.Create( 1, 1 ).WithData( new byte[] { 150, 150, 150, 255 } ).Finish();
-
-	static string Parameter( Dictionary<string, string> variation, params string[] names )
-	{
-		foreach ( var name in names )
-			if ( variation.TryGetValue( name, out var texture ) ) return texture;
-		var suffix = names[0];
-		return variation.Where( kv => kv.Key.EndsWith( suffix, StringComparison.OrdinalIgnoreCase ) && !kv.Key.StartsWith( "Negative", StringComparison.OrdinalIgnoreCase ) && !kv.Key.StartsWith( "Break", StringComparison.OrdinalIgnoreCase ) && !kv.Key.StartsWith( "Destr", StringComparison.OrdinalIgnoreCase ) && !kv.Key.Contains( "Detail", StringComparison.OrdinalIgnoreCase ) )
-			.OrderBy( kv => kv.Key, StringComparer.OrdinalIgnoreCase ).Select( kv => kv.Value ).FirstOrDefault();
-	}
 
 	void SetNormal( Material material, string normal, string normalSuffix )
 	{

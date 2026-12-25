@@ -74,11 +74,9 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		db.Formats.Materials.LoadShaders( db, levelName );
 		timer.Mark( "shaders" );
 
-		// The terrain is read, and the meshes' buffers and textures decoded, on worker threads while the meshes build.
+		// The terrain is read, and the meshes' buffers and textures decoded, on worker threads while the meshes load.
 		if ( level.Terrain is not null ) FrostbiteTerrainLoader.ReadAhead( Host, levelName, db, level.Terrain );
-		db.PrefetchMeshes( level.Meshes.Select( m => m.Mesh ) );
-		timer.Mark( "prefetch" );
-		using var ahead = db.DecodeAhead( db.ReadsOfMeshes( level.Meshes.Select( m => m.Mesh ) ) );
+		using var ahead = db.ReadAhead( level.Meshes.Select( m => m.Mesh ).Distinct().ToList(), Host.HasLoaded, db.AheadBudget );
 
 		var root = new GameObject( true, FileName( levelName ) );
 		var navMesh = root.Components.Create<FrostbiteNavMeshDefer>();
@@ -166,8 +164,10 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 		wind.Direction = level.Environment?.WindDirection ?? 0;
 		wind.Strength = level.Environment?.WindStrength ?? 0;
 
-		foreach ( var group in level.Meshes.Select( ( m, i ) => (Mesh: m, Index: i) ).GroupBy( x => x.Mesh.Mesh ) )
+		var waiting = level.Meshes.Select( ( m, i ) => (Mesh: m, Index: i) ).GroupBy( x => x.Mesh.Mesh ).ToDictionary( g => g.Key );
+		while ( waiting.Count > 0 )
 		{
+			if ( !waiting.Remove( ahead.Take() ?? waiting.Keys.First(), out var group ) ) continue;
 			long t = System.Diagnostics.Stopwatch.GetTimestamp();
 			// A piece played in place plays the animation set its level names.
 			int played = group.Select( x => x.Mesh.Animation ).FirstOrDefault( a => a >= 0 && a < level.Animations.Count && level.Animations[a].Set is not null, -1 );

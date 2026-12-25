@@ -42,6 +42,8 @@ public sealed partial class AssetDatabase
 		return keepings[^1].Held.GetOrAdd( asset, new Lazy<byte[]>( read ) ).Value;
 	}
 
+	bool IsKept( object asset ) => _keepings.Any( k => k.Held.TryGetValue( asset, out var held ) && held.IsValueCreated );
+
 	// Where in a chunk's stored bytes the part of it that's drawn starts, once decoding it has told: the rest needn't be read again.
 	void LearnEnd( ChunkAssetInfo chunk, int storedBefore, long decodedBefore )
 	{

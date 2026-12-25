@@ -166,27 +166,6 @@ public sealed partial class AssetDatabase : IDisposable
 
 	public byte[] GetEbxData( string name ) => Ebx.TryGetValue( name, out var info ) ? GetEbxData( info ) : null;
 
-	// Warms the OS file cache with these meshes' data, read in disk order.
-	public void PrefetchMeshes( IEnumerable<string> meshes )
-	{
-		if ( FileSystem is not CasFileSystemBase cas ) return;
-		var watch = System.Diagnostics.Stopwatch.StartNew();
-		var res = meshes.Distinct( StringComparer.OrdinalIgnoreCase ).Select( m => Res.GetValueOrDefault( m ) ).Where( r => r is not null ).ToList();
-		long bytes = cas.Prefetch( res.Select( r => r.Data ) );
-		var chunks = new List<DataRef>();
-		foreach ( var r in res )
-		{
-			try
-			{
-				foreach ( var lod in ReadMeshSet( r ).Lods.Take( 1 ) )
-					if ( lod.ChunkId != Guid.Empty && Chunks.TryGetValue( lod.ChunkId, out var chunk ) ) chunks.Add( chunk.Data );
-			}
-			catch { }
-		}
-		bytes += cas.Prefetch( chunks );
-		Log?.Invoke( $"Prefetched {res.Count} meshes: {bytes / (1024 * 1024)} MB in {watch.ElapsedMilliseconds} ms" );
-	}
-
 	public byte[] GetResData( ResAssetInfo info ) => TakeAhead( info ) ?? ReadRes( info );
 
 	byte[] ReadRes( ResAssetInfo info ) =>

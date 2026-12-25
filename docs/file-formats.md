@@ -77,6 +77,10 @@ reading them. What was found is kept in the cache the mount is given (the engine
 - **How far a delta-patched bundle was walked** (`PatchedBundle.cs`) - where its entries' blocks are is only known by going
   through what's before them, so it goes as far as it's asked to, and goes on from there.
 
+What isn't kept is read ahead (`AssetDatabase.Ahead.cs`): worker threads take meshes a few dozen at a time, fetch their data
+in the order it lies on the disk, decode it, and give each mesh out once all it reads is there, so the main thread never
+waits for the game's files.
+
 ## FrostbiteExplorer commands
 
 ```

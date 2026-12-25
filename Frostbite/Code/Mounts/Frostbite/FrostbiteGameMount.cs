@@ -48,6 +48,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 			Log = s => Log.Info( s ),
 			LoadCache = key => Cache.TryGet( key, out var bytes ) ? bytes : null,
 			RunOnWorker = work => GameTask.RunInThreadAsync( work ),
+			TextureInfo = texture => FrostbiteMaterials.TextureInfo( this, texture ),
 			SaveCache = ( key, bytes ) => Cache.Set( key, bytes ),
 		};
 
@@ -192,6 +193,9 @@ public abstract class FrostbiteGameMount : BaseGameMount
 	static KeyStore _cache;
 	// The engine's global cache: it may be cleared at any time, and everything in it can be rebuilt.
 	static KeyStore Cache => _cache ??= KeyStore.CreateGlobalCache();
+
+	/// <summary>Whether a texture is loaded and still in use. Any thread will do.</summary>
+	internal bool HasLoaded( string texture ) => LiveResources.Has( $"mount://{Ident}/{texture}.vtex" );
 
 	/// <summary>A texture by name; one that's an array only for what reads it as <paramref name="array"/>.</summary>
 	internal Texture LoadTexture( string name, bool array = false )

@@ -266,17 +266,19 @@ public sealed class FrostbiteShaderPrograms : Component
 			if ( !IsValid || mount.Database != db ) return null;
 			for ( int i = 0; i < planes.Length; i++ ) loaded[MoviePlanes.All[i]] = planes[i];
 		}
-		using var ahead = db.DecodeAhead( db.ReadsOfTextures( wanted ) );
+		using var ahead = db.ReadTexturesAhead( wanted.Where( name => !mount.HasLoaded( name ) ).ToList(), db.AheadBudget );
 		var spent = System.Diagnostics.Stopwatch.StartNew();
-		foreach ( var name in wanted )
+		while ( !ahead.Finished )
 		{
-			loaded[name] = mount.LoadTexture( name, true );
-			if ( spent.Elapsed.TotalMilliseconds < LoadBudget ) continue;
+			bool ready = ahead.TryTake( out var name );
+			if ( ready ) loaded[name] = mount.LoadTexture( name, true );
+			if ( ready && spent.Elapsed.TotalMilliseconds < LoadBudget ) continue;
 			_heartbeat = 0;
 			await Task.Frame();
 			if ( !IsValid || mount.Database != db ) return null;
 			spent.Restart();
 		}
+		foreach ( var name in wanted ) if ( !loaded.ContainsKey( name ) ) loaded[name] = mount.LoadTexture( name, true );
 		return loaded;
 	}
 
