@@ -134,9 +134,45 @@ static class PvzNpcClips
 	static readonly string[] IdleWords = { "Idle" };
 	static readonly string[] IdleAvoid = { "LowG", "Cannon", "Feet", "Pelvis", "Aim", "Emote", "Taunt", "Ball", "Turret", "Mech", "Burrow", "Face", "Quest" };
 	static readonly string[] MoveWords = { "Walk_Fwd", "Run_Fwd", "Loco_Walk", "Loco_Run", "Run", "Walk" };
+	static readonly string[] RunWords = { "Run_Fwd", "Loco_Run", "Sprint" };
+	static readonly string[] JumpWords = { "Jump", "Fall", "Air" };
 	static readonly string[] MoveAvoid = { "Bwd", "Left", "Right", "InPlace", "In_Place", "LowG", "Ball", "Mech", "Burrow" };
 	static readonly string[] AttackWords = { "Primary_Fire", "Primary_Attack", "Melee_Attack", "Chomp_Attack", "FireBreath", "Fire", "Attack" };
 	static readonly string[] AttackAvoid = { "Ball", "Mech", "Drone", "Cannon", "Missile", "Reload" };
+
+	/// <summary>
+	/// Decodes a character's core locomotion clips (idle, walk, run, jump) for embedding directly in an assembled model.
+	/// </summary>
+	internal static List<(string Name, AntClip Clip, bool Looping)> FindMotionClips(
+		AssetDatabase db, Skeleton skeleton, string animPrefix, string idleName, string moveName )
+	{
+		var result = new List<(string, AntClip, bool)>();
+		var (lib, vbrs) = EnsureLibrary( db );
+		if ( lib is null ) return result;
+
+		var rig = new AntRig( skeleton );
+		AntClip DecodeOne( string preferred, string[] words, string[] avoid )
+		{
+			AntObject anim = !string.IsNullOrEmpty( preferred )
+				? vbrs.FirstOrDefault( o => o.Name.Equals( preferred, StringComparison.OrdinalIgnoreCase ) )
+				: null;
+			anim ??= PickBest( lib, vbrs, skeleton, rig, animPrefix, words, avoid, allowAdditive: false );
+			if ( anim is null ) return null;
+			var clip = lib.Decode( anim );
+			return clip is { FrameCount: >= 2, Additive: false } ? clip : null;
+		}
+
+		var idle = DecodeOne( idleName, IdleWords, IdleAvoid );
+		var walk = DecodeOne( moveName, MoveWords, MoveAvoid );
+		var run = DecodeOne( null, RunWords, MoveAvoid ) ?? walk;
+		var jump = DecodeOne( null, JumpWords, MoveAvoid );
+
+		if ( idle is not null ) result.Add( ("idle", idle, true) );
+		if ( walk is not null ) result.Add( ("walk", walk, true) );
+		if ( run is not null ) result.Add( ("run", run, true) );
+		if ( jump is not null ) result.Add( ("jump", jump, false) );
+		return result;
+	}
 
 	static BakedClip Bake( AntLibrary lib, List<AntObject> vbrs, Skeleton skeleton, AntRig rig, string prefix, string preferred, string[] words, string[] avoid, bool allowAdditive )
 	{
