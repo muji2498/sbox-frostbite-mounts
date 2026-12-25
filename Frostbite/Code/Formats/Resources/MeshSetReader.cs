@@ -14,7 +14,7 @@ public abstract class MeshSetReader : IMeshSetReader
 {
 	protected const int VectorSize = 16, TransformSize = VectorSize * 4;
 
-	const int MaxLods = 6, LodOffsets = VectorSize * 2;
+	const int LodOffsets = VectorSize * 2;
 	const int MaxElements = 16, ElementSize = 4;
 
 	/// <summary>Where the set's header has its fields.</summary>
@@ -22,20 +22,23 @@ public abstract class MeshSetReader : IMeshSetReader
 
 	/// <summary>
 	/// Where a section has its fields. Its vertex declarations are the last of them, but for some
-	/// that aren't read.
+	/// that aren't read, <paramref name="Unread"/> bytes long.
 	/// </summary>
 	protected readonly record struct SectionLayout( int Material, int MaterialId, int Draw, int BonesPerVertex, int BoneCount, bool WideBoneCount,
-		int BoneList, int Declarations, int DeclarationCount, int Streams )
+		int BoneList, int Declarations, int DeclarationCount, int Streams, int Unread = 68 )
 	{
-		const int Unread = 68;
-
 		// The elements, then two bytes for each stream, the first its stride, then how many elements are used.
 		public int ElementCount => Declarations + MaxElements * ElementSize + Streams * 2;
 		public int Size => Declarations + DeclarationCount * (MaxElements * ElementSize + Streams * 2 + 4) + Unread;
 	}
 
+	/// <summary>Where a LOD's header has its fields, from the end of its lists of sections on.</summary>
+	protected readonly record struct LodLayout( int Chunk, int InlineOffset, int Name, int ShortName, int Bones );
+
 	protected abstract SetLayout Set { get; }
 	protected abstract SectionLayout Section { get; }
+	protected virtual LodLayout Lod => new( Chunk: 20, InlineOffset: 36, Name: 56, ShortName: 64, Bones: 84 );
+	protected virtual int MaxLods => 6;
 
 	/// <summary>How many lists of sections a LOD has.</summary>
 	protected abstract int SubsetCategoryCount { get; }
@@ -93,7 +96,7 @@ public abstract class MeshSetReader : IMeshSetReader
 	{
 		const int Categories = 20, CategorySize = 12;
 		// What follows the lists of sections, from there.
-		const int IndexFormat = 4, IndexSize = 8, VertexSize = 12, Chunk = 20, InlineOffset = 36, Name = 56, ShortName = 64, Bones = 84;
+		const int IndexFormat = 4, IndexSize = 8, VertexSize = 12;
 
 		long buffers = at + Categories + SubsetCategoryCount * CategorySize;
 		string TextFrom( long field ) => file.I64( field ) is not 0 and var text ? file.Text( text ) : null;
@@ -106,17 +109,17 @@ public abstract class MeshSetReader : IMeshSetReader
 			IndexBufferFormat = file.I32( buffers + IndexFormat ),
 			IndexBufferSize = file.U32( buffers + IndexSize ),
 			VertexBufferSize = file.U32( buffers + VertexSize ),
-			ChunkId = file.Guid( buffers + Chunk ),
-			InlineDataOffset = file.U32( buffers + InlineOffset ),
-			Name = TextFrom( buffers + Name ),
-			ShortName = TextFrom( buffers + ShortName ),
+			ChunkId = file.Guid( buffers + Lod.Chunk ),
+			InlineDataOffset = file.U32( buffers + Lod.InlineOffset ),
+			Name = TextFrom( buffers + Lod.Name ),
+			ShortName = TextFrom( buffers + Lod.ShortName ),
 		};
 		for ( int i = 0; i < SubsetCategoryCount; i++ )
 		{
 			long list = at + Categories + i * CategorySize;
 			lod.SubsetCategories[i] = new List<byte>( file.Bytes( file.I64( list + 4 ), file.I32( list ) ) );
 		}
-		ReadLodBones( file, buffers + Bones, lod );
+		ReadLodBones( file, buffers + Lod.Bones, lod );
 		return lod;
 	}
 

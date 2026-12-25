@@ -6,7 +6,7 @@ namespace Frostbite.Fb2013;
 /// <summary>
 /// The early Frostbite 3 MeshSet layout.
 /// </summary>
-public sealed class Fb2013MeshSetReader : MeshSetReader
+public class Fb2013MeshSetReader : MeshSetReader
 {
 	protected override SetLayout Set => new( FullName: 80, Name: 88, NameHash: 96, Type: 100, LodCount: 108 );
 

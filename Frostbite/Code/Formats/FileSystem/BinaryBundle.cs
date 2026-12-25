@@ -19,6 +19,9 @@ public static class BinaryBundle
 	const int SizeField = 4, Tables = SizeField + 8 * 4;
 	const int HashSize = 20, NameEntry = 8, MetaSize = 16, ChunkEntry = 24;
 
+	/// <summary>How long the header is that a reader is at, with its size.</summary>
+	public static int HeaderSize( DataReader r ) => SizeField + (int)new ByteView( r.Buffer ).BigU32( r.Position );
+
 	public static BundleData Read( byte[] data )
 	{
 		var view = new ByteView( data );
@@ -70,32 +73,6 @@ public static class BinaryBundle
 				OriginalSize = (offset & 0xFFFF) | size,
 			} );
 		}
-		return bundle;
-	}
-
-	/// <summary>Reads a bundle whose assets' blocks follow its header in the same file, in the order it lists them.</summary>
-	public static BundleData ReadWithData( byte[] data, int fileId, long fileOffset )
-	{
-		var bundle = Read( data );
-		var blocks = new DataReader( data );
-		blocks.Position = SizeField + blocks.ReadInt32BE();
-
-		// An asset is as many blocks as hold its size.
-		DataRef Take( long size )
-		{
-			int start = blocks.Position;
-			while ( size > 0 && blocks.Remaining >= 8 )
-			{
-				var block = CasBlocks.BlockSize( blocks );
-				blocks.Position += block.Stored;
-				size -= block.Decompressed;
-			}
-			return DataRef.Raw( fileId, fileOffset + start, blocks.Position - start );
-		}
-
-		foreach ( var e in bundle.Ebx ) e.Data = Take( e.OriginalSize );
-		foreach ( var e in bundle.Res ) e.Data = Take( e.OriginalSize );
-		foreach ( var c in bundle.Chunks ) c.Data = Take( c.OriginalSize );
 		return bundle;
 	}
 }

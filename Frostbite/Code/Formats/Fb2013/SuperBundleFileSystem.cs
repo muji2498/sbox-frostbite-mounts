@@ -149,17 +149,12 @@ public sealed class SuperBundleFileSystem : CasFileSystemBase
 		if ( !isCas )
 			return ReadNonCasSuperBundle( superBundle, baseToc, patchToc, baseSb, patchSb );
 
-		foreach ( var entry in toc.GetList( "bundles" ) )
-		{
-			long offset = entry.Get<long>( "offset" );
-			int size = (int)entry.Get<long>( "size" );
-			bool fromBase = entry.Get<bool>( "base" ) || patchSb is null;
-			var sbPath = fromBase ? baseSb : patchSb;
-			if ( sbPath is null || size <= 0 ) continue;
+		var entries = toc.GetList( "bundles" ).ToList();
+		var listed = new DbObject[entries.Count];
+		ReadInOrder( entries.ConvertAll( entry => At( entry, entry.Get<bool>( "base" ) || patchSb is null ? baseSb : patchSb ) ), ( i, r ) => listed[i] = DbObject.Read( r ) );
 
-			var raw = ReadRaw( sbPath, offset, size );
-			var r = new DataReader( raw );
-			var sb = DbObject.Read( r );
+		foreach ( var (entry, sb) in entries.Zip( listed ) )
+		{
 			if ( sb is null ) continue;
 
 			var bundle = new BundleData { Name = entry.Get<string>( "id" ) ?? sb.Get<string>( "path" ) };
@@ -212,32 +207,56 @@ public sealed class SuperBundleFileSystem : CasFileSystemBase
 		return result;
 	}
 
+	// Where a toc's bundle is; nowhere for one that isn't there.
+	DataRef At( DbObject entry, string sbPath ) =>
+		sbPath is not null && entry.Get<long>( "size" ) is > 0 and var size ? DataRef.Raw( FileId( sbPath ), entry.Get<long>( "offset" ), (int)size ) : new DataRef( default );
+
+	// As much of a bundle's start as holds most headers.
+	const int HeadSize = 64 * 1024;
+
 	// Non-cas superbundles keep binary bundles followed by their data, and chunks at fixed offsets. A patched bundle is whole, kept as the base's ("base"), or a delta against it ("delta").
 	List<BundleData> ReadNonCasSuperBundle( string superBundle, DbObject baseToc, DbObject patchToc, string baseSb, string patchSb )
 	{
 		var result = new List<BundleData>();
 		var toc = patchToc ?? baseToc;
+		var entries = toc.GetList( "bundles" ).ToList();
+		var baseBundles = BundlesById( baseToc );
 
-		Dictionary<string, DbObject> baseBundles = null;
-		foreach ( var entry in toc.GetList( "bundles" ) )
+		// Each entry's bundle, or its delta followed by the bundle that's against: a bundle new in the patch has none.
+		var isDelta = new bool[entries.Count];
+		var parts = new List<DataRef>();
+		for ( int i = 0; i < entries.Count; i++ )
 		{
+			var entry = entries[i];
 			bool fromBase = entry.Get<bool>( "base" ) || patchSb is null || patchToc is null;
-			if ( entry.Get<bool>( "delta" ) && !fromBase )
+			isDelta[i] = entry.Get<bool>( "delta" ) && !fromBase;
+			parts.Add( At( entry, fromBase ? baseSb : patchSb ) );
+			parts.Add( isDelta[i] && entry.Get<string>( "id" ) is { } id && baseBundles.TryGetValue( id, out var original ) ? At( original, baseSb ) : new DataRef( default ) );
+		}
+
+		// A bundle that's whole is read as its turn on the disk comes, a delta once the headers of both its parts are there.
+		var bundles = new BundleData[entries.Count];
+		var headers = new byte[parts.Count][];
+		ReadInOrder( parts.ConvertAll( p => p with { Size = Math.Min( p.Size, HeadSize ) } ), ( p, start ) =>
+		{
+			if ( !isDelta[p / 2] )
 			{
-				baseBundles ??= BundlesById( baseToc );
-				if ( ReadDelta( entry, baseBundles, baseSb, patchSb ) is { } patched ) result.Add( patched );
-				else _skippedDeltaBundles++;
-				continue;
+				bundles[p / 2] = WholeBundle.Read( this, WholeBundles.Count, parts[p], start, out var whole );
+				WholeBundles.Add( whole );
 			}
+			else headers[p] = ReadStart( parts[p], start, p % 2 == 0 ? PatchedBundle.HeaderSize( start ) : BinaryBundle.HeaderSize( start ) );
+		} );
 
-			var sbPath = fromBase ? baseSb : patchSb;
-			long offset = entry.Get<long>( "offset" );
-			int size = (int)entry.Get<long>( "size" );
-			if ( sbPath is null || size <= 0 ) continue;
-
-			var bundle = BinaryBundle.ReadWithData( ReadRaw( sbPath, offset, size ), FileId( sbPath ), offset );
-			bundle.Name = entry.Get<string>( "id" );
-			result.Add( bundle );
+		for ( int i = 0; i < entries.Count; i++ )
+		{
+			if ( isDelta[i] )
+			{
+				bundles[i] = ReadDelta( parts[i * 2], headers[i * 2], parts[i * 2 + 1], headers[i * 2 + 1] );
+				if ( bundles[i] is null ) _skippedDeltaBundles++;
+			}
+			if ( bundles[i] is null ) continue;
+			bundles[i].Name = entries[i].Get<string>( "id" );
+			result.Add( bundles[i] );
 		}
 
 		var tocChunks = new BundleData { Name = $"{superBundle} (toc chunks)" };
@@ -269,21 +288,13 @@ public sealed class SuperBundleFileSystem : CasFileSystemBase
 		return bundles;
 	}
 
-	BundleData ReadDelta( DbObject entry, Dictionary<string, DbObject> baseBundles, string baseSb, string patchSb )
+	BundleData ReadDelta( in DataRef delta, byte[] edits, in DataRef original, byte[] source )
 	{
-		var id = entry.Get<string>( "id" );
-		if ( id is null ) return null;
-		// No base copy: a bundle new in the patch, stored as a delta against nothing.
-		DbObject baseEntry = null;
-		bool hasBase = baseSb is not null && baseBundles.TryGetValue( id, out baseEntry );
 		try
 		{
-			var bundle = PatchedBundle.Read( this, PatchedBundles.Count,
-				FileId( patchSb ), entry.Get<long>( "offset" ), (int)entry.Get<long>( "size" ),
-				hasBase ? FileId( baseSb ) : -1, hasBase ? baseEntry.Get<long>( "offset" ) : 0, hasBase ? (int)baseEntry.Get<long>( "size" ) : 0, out var patched );
+			var bundle = PatchedBundle.Read( this, PatchedBundles.Count, delta, edits, original, source, out var patched );
 			if ( bundle is null ) return null;
 			PatchedBundles.Add( patched );
-			bundle.Name = id;
 			_patchedDeltaBundles++;
 			return bundle;
 		}

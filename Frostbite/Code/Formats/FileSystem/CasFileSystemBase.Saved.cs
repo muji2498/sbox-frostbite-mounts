@@ -41,8 +41,19 @@ public abstract partial class CasFileSystemBase
 	}
 
 	public DataRef Placed( in DataRef data ) =>
+		data.IsListed ? WholeBundles[data.Bundle].Place( (int)data.Offset ) :
 		!data.IsRaw && !data.InPatchedBundle && !data.IsPatched && !CasPatches.ContainsKey( data.Sha1 ) && CasEntries.TryGetValue( data.Sha1, out var at )
 			? DataRef.Raw( at.File, at.Offset, at.Size ) : data;
+
+	public void Find( IEnumerable<DataRef> used )
+	{
+		// The last used of each bundle's assets: the way to it goes past the others.
+		var last = new Dictionary<int, int>();
+		foreach ( var data in used )
+			if ( data.IsListed ) last[data.Bundle] = Math.Max( last.GetValueOrDefault( data.Bundle ), (int)data.Offset );
+		foreach ( var (bundle, asset) in last.Select( l => (Bundle: WholeBundles[l.Key], Asset: l.Value) ).OrderBy( l => l.Bundle.File ).ThenBy( l => l.Bundle.Data ) )
+			bundle.Place( asset );
+	}
 
 	public void Save( BinaryWriter to, IEnumerable<DataRef> used )
 	{

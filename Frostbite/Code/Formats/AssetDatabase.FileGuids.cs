@@ -24,15 +24,13 @@ public sealed partial class AssetDatabase
 			{
 				if ( _indexedPrefixes.Contains( "" ) || !_indexedPrefixes.Add( prefix ) ) continue;
 				var watch = System.Diagnostics.Stopwatch.StartNew();
-				int read = 0;
-				foreach ( var e in Ebx.Values )
-				{
-					if ( !e.Name.StartsWith( prefix, StringComparison.Ordinal ) ) continue;
-					read++;
-					try { _ebxByFileGuid.TryAdd( new EbxReader( GetEbxData( e ) ).FileGuid, e.Name ); }
-					catch { }
-				}
-				Log?.Invoke( $"Indexed file guids under '{prefix}': {read} ebx in {watch.ElapsedMilliseconds} ms" );
+				var under = Ebx.Values.Where( e => e.Name.StartsWith( prefix, StringComparison.Ordinal ) ).ToList();
+				// All the ebx there are would be too much to keep with what's being read.
+				var guids = ReadEach( under, e => EbxReader.ReadFileGuid( prefix == "" ? ReadEbx( e ) : GetEbxData( e ) ) );
+				// The first to have a guid keeps it.
+				foreach ( var e in under )
+					if ( guids.TryGetValue( e, out var guid ) ) _ebxByFileGuid.TryAdd( guid, e.Name );
+				Log?.Invoke( $"Indexed file guids under '{prefix}': {under.Count} ebx in {watch.ElapsedMilliseconds} ms" );
 				if ( prefix == "" ) SaveGuidCache();
 			}
 			return _ebxByFileGuid.GetValueOrDefault( fileGuid );

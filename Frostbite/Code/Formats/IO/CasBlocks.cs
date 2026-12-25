@@ -20,7 +20,9 @@ public static class CasBlocks
 	// What can stand before an entry's first block, starting with a tag.
 	const uint EntryTag = 0xFACE0FF0;
 	const int EntryHeaderSize = 32;
-	const int BlockHeaderSize = 8;
+	public const int BlockHeaderSize = 8;
+	/// <summary>The most bytes a block's size is told from.</summary>
+	public const int LongestHeader = EntryHeaderSize + BlockHeaderSize;
 
 	[ThreadStatic] static ZstdDecoder _zstd;
 

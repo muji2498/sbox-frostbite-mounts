@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Frostbite.IO;
 
 namespace Frostbite.FileSystem;
@@ -19,9 +20,12 @@ public readonly record struct DataRef( Sha1 Sha1, Sha1 Delta = default, int File
 {
 	public bool IsRaw => File >= 0;
 	public bool IsPatched => !Delta.IsZero;
-	public bool InPatchedBundle => Bundle >= 0;
+	public bool InPatchedBundle => Bundle >= 0 && !IsListed;
+	/// <summary>Known only by its turn in a bundle stored whole, until it's placed.</summary>
+	internal bool IsListed => Bundle >= 0 && Size < 0;
 	public static DataRef Raw( int file, long offset, int size ) => new( default, default, file, offset, size );
 	public static DataRef Patched( int bundle, long offset, int size ) => new( default, default, -1, offset, size, bundle );
+	public static DataRef Listed( int bundle, int asset ) => new( default, default, -1, asset, -1, bundle );
 }
 
 public sealed class BundleEbxEntry
@@ -81,6 +85,9 @@ public interface IFrostbiteFileSystem : IDisposable
 
 	/// <summary>The same data by where it is in the files, if it's in one place.</summary>
 	DataRef Placed( in DataRef data );
+
+	/// <summary>Finds beforehand what <see cref="Placed"/> would have to look through the files for, in the order it lies there.</summary>
+	void Find( IEnumerable<DataRef> used );
 
 	/// <summary>Writes what reading <paramref name="used"/> takes, for <see cref="Load"/> to stand in for <see cref="Initialize"/>.</summary>
 	void Save( BinaryWriter to, IEnumerable<DataRef> used );
@@ -182,29 +189,52 @@ public abstract partial class CasFileSystemBase : IFrostbiteFileSystem
 		return ReadRaw( loc.File, loc.Offset, loc.Size );
 	}
 
-	// Reads entries in disk order so the OS file cache holds them when they're read for real; scattered reads cost far more on a hard drive.
-	public void Prefetch( IEnumerable<DataRef> refs, System.Threading.CancellationToken stop = default )
+	// Reads entries in disk order so the OS file cache holds them when they're read for real.
+	public void Prefetch( IEnumerable<DataRef> refs, System.Threading.CancellationToken stop = default ) =>
+		ReadInOrder( refs.SelectMany( d => d.InPatchedBundle ? PatchedBundles[d.Bundle].Places( d.Offset, d.Size ) : new[] { Placed( d ) } ).ToList(), ( _, _ ) => { }, stop );
+
+	/// <summary>
+	/// Puts things in the order their data lies on the disk. Of a patched bundle's the last comes first: the way to it goes past the others.
+	/// </summary>
+	public List<T> InOrder<T>( IEnumerable<T> all, Func<T, DataRef> dataOf ) =>
+		all.Select( of => (Of: of, Data: Placed( dataOf( of ) )) ).Select( a => (a.Of, a.Data, At: a.Data.InPatchedBundle ? PatchedBundles[a.Data.Bundle].Start : a.Data) )
+			.OrderBy( a => a.At.File ).ThenBy( a => a.At.Offset ).ThenByDescending( a => a.Data.Offset ).Select( a => a.Of ).ToList();
+
+	/// <summary>
+	/// Reads parts of files in the order they lie on the disk, as scattered reads cost far more on a hard drive, and gives out each
+	/// by its index with a reader at its start. What was read may go on past its end.
+	/// </summary>
+	public void ReadInOrder( IReadOnlyList<DataRef> parts, Action<int, DataReader> each, System.Threading.CancellationToken stop = default )
 	{
-		var spans = new List<(int File, long Offset, int Size)>();
-		foreach ( var data in refs )
-			if ( Placed( data ) is { IsRaw: true } at ) spans.Add( (at.File, at.Offset, at.Size) );
-		spans.Sort( ( a, b ) => a.File != b.File ? a.File.CompareTo( b.File ) : a.Offset.CompareTo( b.Offset ) );
+		var order = Enumerable.Range( 0, parts.Count ).Where( p => parts[p].IsRaw ).OrderBy( p => parts[p].File ).ThenBy( p => parts[p].Offset ).ToArray();
 
 		const long Gap = 256 * 1024, MaxRead = 8 * 1024 * 1024;
-		for ( int i = 0; i < spans.Count && !stop.IsCancellationRequested; )
+		for ( int i = 0; i < order.Length && !stop.IsCancellationRequested; )
 		{
-			var (file, start, size) = spans[i];
-			long end = start + size;
+			var first = parts[order[i]];
+			long end = first.Offset + first.Size;
 			int j = i + 1;
 			// Merge neighbours: reading a small gap is cheaper than seeking over it.
-			for ( ; j < spans.Count && spans[j].File == file && spans[j].Offset - end <= Gap && spans[j].Offset + spans[j].Size - start <= MaxRead; j++ )
-				end = Math.Max( end, spans[j].Offset + spans[j].Size );
-			ReadRaw( file, start, (int)(end - start) );
-			i = j;
+			for ( ; j < order.Length && parts[order[j]] is var next && next.File == first.File && next.Offset - end <= Gap && next.Offset + next.Size - first.Offset <= MaxRead; j++ )
+				end = Math.Max( end, next.Offset + next.Size );
+			var read = ReadRaw( first.File, first.Offset, (int)(end - first.Offset) );
+			for ( ; i < j; i++ )
+			{
+				int start = (int)(parts[order[i]].Offset - first.Offset);
+				each( order[i], new DataReader( read, start, read.Length - start ) );
+			}
 		}
 	}
 
+	/// <summary>The first bytes of a part of a file, of which some have been read already.</summary>
+	internal byte[] ReadStart( in DataRef part, DataReader read, int size )
+	{
+		size = Math.Clamp( size, 0, part.Size );
+		return size <= read.Remaining ? read.Buffer.AsSpan( read.Position, size ).ToArray() : ReadRaw( part.File, part.Offset, size );
+	}
+
 	protected readonly List<PatchedBundle> PatchedBundles = new();
+	protected readonly List<WholeBundle> WholeBundles = new();
 
 	public byte[] GetData( in DataRef data, int expectedSize = -1 )
 	{
