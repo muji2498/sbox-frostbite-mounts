@@ -15,6 +15,9 @@ sealed class FrostbiteSkyLight
 	// Elevations the sky is averaged along.
 	const int RowCount = 8;
 
+	// How wide a mip its colours are taken from.
+	const int PictureSize = 512;
+
 	// The sky's light by elevation, zenith first, and what the ground sends back.
 	public Vector3[] Rows { get; private init; }
 	public Vector3 Ground { get; private init; }
@@ -25,6 +28,9 @@ sealed class FrostbiteSkyLight
 	// The sky gradient's light at the horizon, which distant things fade to; null where the fog has its own colour.
 	public Vector3? Fog { get; private init; }
 
+	/// <summary>What there is to see far off whichever way one looks, the sky or what's under it; null where the sky is known by elevation alone.</summary>
+	public Func<Vector3, Vector3> Around { get; private init; }
+
 	/// <summary>
 	/// Null where the environment's lights aren't in physical units.
 	/// </summary>
@@ -32,8 +38,7 @@ sealed class FrostbiteSkyLight
 	{
 		if ( !environment.Photometric ) return null;
 
-		var rows = environment.PanoramicTexture is { } name
-			? ReadRows( host, name, WindowOf( environment ), environment.SkyBrightness ) : null;
+		var rows = RowsOf( host, environment );
 		var sky = rows is null ? Vector3.Zero : Irradiance( rows );
 
 		var ground = Vector3.Zero;
@@ -52,12 +57,30 @@ sealed class FrostbiteSkyLight
 		var bounce = (environment.SunColor * facing + sky) * environment.GroundAlbedo;
 		if ( Luminance( bounce ) > Luminance( ground ) ) ground = bounce;
 
-		Vector3? fog = null;
-		if ( environment.FogEnabled && environment.FogFromGradient && environment.SkyGradientTexture is { } gradientName
+		// The scene's fog has the colours of its sky's cube, tinted: the gradient is in that already.
+		var around = AroundOf( host, environment );
+		Vector3? fog = around is not null && environment.FogFromGradient ? Vector3.One : null;
+		if ( fog is null && environment.FogEnabled && environment.FogFromGradient && environment.SkyGradientTexture is { } gradientName
 			&& host.LoadTexture( gradientName ) is { IsValid: true } gradient && ReadRow( gradient, 0.5f ) is { } horizon )
 			fog = horizon * environment.SkyBrightness;
 
-		return new FrostbiteSkyLight { Rows = rows ?? new Vector3[RowCount], Sky = sky, Ground = ground, Fog = fog };
+		return new FrostbiteSkyLight { Rows = rows ?? new Vector3[RowCount], Sky = sky, Ground = ground, Fog = fog, Around = around };
+	}
+
+	/// <summary>
+	/// The panorama's light by elevation, zenith first, as bright as the sky draws it; null where there's none or its light isn't in physical units.
+	/// </summary>
+	public static Vector3[] RowsOf( FrostbiteGameMount host, LevelEnvironment environment ) =>
+		environment is { Photometric: true, PanoramicTexture: { } name } ? ReadRows( host, name, WindowOf( environment ), environment.SkyBrightness ) : null;
+
+	static Func<Vector3, Vector3> AroundOf( FrostbiteGameMount host, LevelEnvironment environment )
+	{
+		if ( !environment.SkyIsWhole ) return null;
+		var picture = PictureOf( host, environment.SkyGradientTexture ) ?? PictureOf( host, environment.PanoramicTexture );
+		if ( picture is null ) return null;
+		var (turn, brightness) = (environment.PanoramicRotation, environment.SkyBrightness);
+		// As the sky shader maps it.
+		return way => picture.At( 0.5f + (MathF.Atan2( way.x, way.y ) - turn) / (2 * MathF.PI), MathF.Acos( Math.Clamp( way.z, -1, 1 ) ) / MathF.PI ) * brightness;
 	}
 
 	/// <summary>
@@ -67,6 +90,25 @@ sealed class FrostbiteSkyLight
 	public static void ReadAhead( FrostbiteGameMount host, LevelEnvironment environment )
 	{
 		if ( environment.Photometric && environment.PanoramicTexture is { } name ) _ = StoredRows( host, name, WindowOf( environment ) );
+		if ( environment is { Photometric: true, SkyIsWhole: true } ) _ = PictureOf( host, environment.SkyGradientTexture );
+	}
+
+	// Textures' colours from their own data; null for one that isn't there or is in a format that isn't read.
+	static readonly ConcurrentDictionary<(string Mount, string Name), Lazy<TexturePicture>> Pictures = new();
+
+	static TexturePicture PictureOf( FrostbiteGameMount host, string name )
+	{
+		var db = host.Database;
+		return name is null ? null : Pictures.GetOrAdd( (host.Ident, name), _ => new Lazy<TexturePicture>( () =>
+		{
+			try
+			{
+				if ( !db.Res.TryGetValue( name, out var res ) || db.ReadTexture( res ) is not { Type: TextureType.TT_2d } whole ) return null;
+				var (header, data) = db.ReadOwnTexels( whole, whole.MipWithin( PictureSize ) );
+				return TexturePicture.Of( header, data, PictureSize );
+			}
+			catch ( Exception ) { return null; }
+		} ) ).Value;
 	}
 
 	// Panoramas' rows from their own data, by the window they're drawn through; null where it's in a format that isn't read.
@@ -79,7 +121,9 @@ sealed class FrostbiteSkyLight
 		{
 			try
 			{
-				if ( !db.Res.TryGetValue( name, out var res ) || db.ReadTexture( res ) is not { Format: TexFormat.BC6H } whole ) return null;
+				if ( !db.Res.TryGetValue( name, out var res ) || db.ReadTexture( res ) is not { } whole ) return null;
+				if ( whole.Format != TexFormat.BC6H )
+					return PictureOf( host, name ) is { } picture ? ReadRows( down => picture.RowMean( down ), window, 1 ) : null;
 				var (header, data) = db.ReadOwnTexels( whole, db.DrawnMip( name, whole ) );
 				return ReadRows( down => TextureDecoder.RowMean( header, data, down ), window, 1 );
 			}
@@ -97,7 +141,7 @@ sealed class FrostbiteSkyLight
 	}
 
 	// The panorama's mean along each elevation, as bright as the sky draws it. Null when it can't be read back.
-	public static Vector3[] ReadRows( Texture panorama, Vector2 window, float brightness ) => ReadRows( down => ReadRow( panorama, down ), window, brightness );
+	static Vector3[] ReadRows( Texture panorama, Vector2 window, float brightness ) => ReadRows( down => ReadRow( panorama, down ), window, brightness );
 
 	static Vector3[] ReadRows( Func<float, Vector3?> meanAt, Vector2 window, float brightness )
 	{

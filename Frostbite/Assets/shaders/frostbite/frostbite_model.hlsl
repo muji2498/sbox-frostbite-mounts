@@ -97,7 +97,8 @@ Texture2D g_tSpecular < Channel( RGBA, Box( Specular ), Linear ); OutputFormat( 
 float g_flSpecularMap < UiGroup( ",0/,0/0" ); Default1( 0 ); Range1( 0, 1 ); >;
 
 // a placed mesh's packed specular map: its smoothness drawn as roughness.
-// x: the channel (0 red, 1 green, 2 blue); y: 1 when stored as sRGB, which the game's GPU decoded; w: on
+// x: the channel (0 red, 1 green, 2 blue); y: 1 when stored as sRGB, which the game's GPU decoded;
+// z: 1 when its red is occlusion and its blue metalness; w: on
 CreateInputTexture2D( Smoothness, Linear, 8, "None", "_spec", ",0/,0/0", Default4( 0.3, 0.3, 0.3, 0.0 ) );
 Texture2D g_tSmoothness < Channel( RGBA, Box( Smoothness ), Linear ); OutputFormat( DXT1 ); SrgbRead( False ); >;
 float4 g_vSmoothnessMap < UiGroup( ",0/,0/0" ); Default4( 1, 0, 0, 0 ); >;
@@ -179,15 +180,17 @@ float4 ShadeModel( PixelInput i, float4 color )
 	m.Albedo           = albedo;
 	m.Opacity          = 1;
 	m.Roughness        = g_flSmoothnessInAlpha > 0.5 ? saturate( 1.0 - color.a ) : g_flDefaultRoughness;
+	float4 surface = float4( 1, 0, 0, 0 );
 	if ( g_vSmoothnessMap.w > 0.5 )
 	{
-		float smoothness = Tex2DS( g_tSmoothness, g_sSampler0, uv )[(uint)g_vSmoothnessMap.x];
+		surface = Tex2DS( g_tSmoothness, g_sSampler0, uv );
+		float smoothness = surface[(uint)g_vSmoothnessMap.x];
 		if ( g_vSmoothnessMap.y > 0.5 ) smoothness = SrgbDecode( smoothness );
 		m.Roughness = saturate( 1.0 - smoothness );
 	}
 	m.Roughness        = lerp( m.Roughness, 0.12, glass );
-	m.Metalness        = g_flPackedAoMetal > 0.5 ? nrm.b : 0;
-	m.AmbientOcclusion = g_flPackedAoMetal > 0.5 ? nrm.a : 1;
+	m.Metalness        = g_flPackedAoMetal > 0.5 ? nrm.b : g_vSmoothnessMap.z > 0.5 ? surface.b : 0;
+	m.AmbientOcclusion = g_flPackedAoMetal > 0.5 ? nrm.a : g_vSmoothnessMap.z > 0.5 ? surface.r : 1;
 	if ( g_flSpecularMap > 0.5 )
 	{
 		float3 spec = Tex2DS( g_tSpecular, g_sSampler0, uv ).rgb;

@@ -32,9 +32,8 @@ public sealed class TerrainGrowth
 	public int Unread { get; private set; }
 
 	/// <summary>Null where the source doesn't keep the terrain's masks or shaders.</summary>
-	internal static TerrainGrowth Read( AssetDatabase db, TerrainTree tree, byte[] combinations, IEnumerable<TerrainDecal> decals, IReadOnlySet<int> layers )
+	internal static TerrainGrowth Read( AssetDatabase db, TerrainTree tree, List<TerrainLayers.Growth> growths, IEnumerable<TerrainDecal> decals, IReadOnlySet<int> layers )
 	{
-		TerrainLayers.Combinations( combinations, out var growths );
 		if ( TerrainLayerMap.Read( tree, growths.SelectMany( g => g.Layers ).Distinct(), false ) is not { } map ) return null;
 
 		var growth = new TerrainGrowth( map );

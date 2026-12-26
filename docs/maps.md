@@ -5,7 +5,8 @@ How the mounts turn a game's levels into scenes. Source files are under `Frostbi
 **Battlefield 4**'s 41 levels are scenes (`mount://bf4/levels/mp/mp_siege/mp_siege.scene`): the 11 multiplayer and
 7 campaign ones, and the expansions' 23 (China Rising to Community Operations and the Night Operations event, under
 `xp{n}/levels/{folder}/{file}`, e.g. `xp1/levels/xp1_001/xp1_001` is Silk Road). **Battlefront II**'s 40 are its multiplayer maps, space battles and the
-seasons' (`s{n}/...`, e.g. `s1/levels/crait_01/crait_01`); its campaign isn't loaded. A level's scene holds its preferred
+seasons' (`s{n}/...`, e.g. `s1/levels/crait_01/crait_01`); its campaign isn't loaded. **Garden Warfare 2**'s 21 are its
+hubs (`levels/level_fe_hub/level_fe_hub` is the Backyard Battleground) and the maps of its modes. A level's scene holds its preferred
 game mode, and each other mode is a scene below it (`{level}.scene/{mode}.scene`).
 
 They are built from the level's data (`Formats/Levels/LevelReader.cs`). As a level is played, its scene is built with the
@@ -25,6 +26,11 @@ it is. A level opened in the editor, not played, is built whole.
   quaternion, scale) and user data `firstPart | partCount << 24` - the member's `PhysicsPartRange`. Siege of Shanghai
   is 12.5k meshes of ~970 models. Without shapes from the game, meshes over ~1m collide with their own surface instead of a
   hull (a hull seals a wall's doorway).
+- **What a level loads by option** (Garden Warfare 2) - a sub world can say which options it's for
+  (`SubWorldInclusionSettings`): the game mode, the time of day, who hosts the match. `GameConventions.LevelOptions` has the
+  one a level is read for, by day where it has the choice. The hubs load day and night both and pick as they start, so their
+  nights are left out by name (`SkippedSubWorldEndings`). Its layers place objects in prefabs of prefabs, and its spawns are
+  `AlternateSpawnEntityData`, found through a layer's logic.
 - **Textures from the shader database** - most level materials name a `ShaderGraph` whose ebx is empty: its textures
   were compiled into the level's shaders (`{level}/{file}/shaderdb`, res type `36F3F2C0`, see
   `Formats/Fb2013/ShaderDatabase.cs`). The res is a u32 count of databases, each with sized parameter blocks
@@ -68,14 +74,17 @@ it is. A level opened in the editor, not played, is built whole.
   `FrostbiteSkyOcclusion`. A level can name another platform's light too; the one that counts is of a scene its
   `DynamicEnlightenEntityData` loads. `FrostbiteBounceProbes` puts the light in its own grid, and traces what's under
   cover but in no room of the game's, or everything in the few levels whose light is all live and so has none baked. The
-  live light that Enlighten has beside the baked isn't read.
+  live light that Enlighten has beside the baked isn't read. A probe in Garden Warfare 2 (`Fb2014EnlightenReader`) is nine
+  rows of red, green, blue and sky: the mean, what's added along x, y and z, and five of finer detail, which are left out.
 - **Lightmaps** - what never moves in a BF4 level is lit from lightmaps in the same assets: how bright the light is (16 bits,
   in sixteenths), the shares of it that are red and blue, the way it comes from, and how much of the sky is seen. The light
   has the sky's in it, so it stands in for the flat ambient light, and only the sun and the lamps are added. A mesh has a UV
   of its own for it (vertex usage 0x2A), and the scene the scale and offset of each placed mesh's part, by a hash of the
   mesh asset's id and where it stands (`EnlightenKey`). `FrostbiteLightmaps` gives `frostbite_model.shader` the list of
   parts, and each renderer's tint is its place in the list: nothing is coloured by it, and meshes alike are still drawn
-  together. It lights the level while it's played; a level the mount has baked itself keeps that bake.
+  together. It lights the level while it's played; a level the mount has baked itself keeps that bake. In Garden Warfare 2
+  the light is one texture of colours (RGB9E5), its direction is along x, y and z rather than z, y and x, and the hash takes
+  a mesh's rotation without its scale. The terrain has places in it too, which aren't read.
 - **Reflections** - a level's `IndirectCubeMapData` are boxes round its rooms, each reflecting a cubemap taken from its middle,
   along the box's own axes. The baked light lists the cubemaps in the order the level loads the boxes, and doesn't say whose
   each is: `LevelReader.ReadReflections` pairs the lists where they agree on how wide every cubemap is, or else each layer's
@@ -101,6 +110,13 @@ it is. A level opened in the editor, not played, is built whole.
   dynamic AO and wind. The panorama is drawn by `frostbite_sky.shader` (u: bearing plus rotation over a full turn;
   v: the UV window's rows are elevations, 1 straight up, 0 the horizon and -1 straight down, by angle, with the image's
   top row at the highest) as a mount material (`{level}_sky`); the post effects go on an unbounded post-process volume.
+  A sky whose `SkyType` is 1 (all of Garden Warfare 2's) is a lat-long picture of everything round the level, `HdriTexture`:
+  the zenith along its top, straight down along its bottom, and `u = 0.5 - (bearing - HdriRotation) / 360`, the bearing being
+  the way `SunRotationX` turns. Its `SkyGradientTexture` is the same picture blurred, laid the same way. The scene's sky cube is
+  made of that, which gives reflections and the fog their colours by where one looks.
+- **Distance fog** - runs from `Start` to `End`. With `FogGradientEnable` its colour is the sky gradient's, not `FogColor`. It
+  thickens along `Curve`, a cubic; a game with `FogFollowsCurve` (Garden Warfare 2) has the power that meets the curve half way
+  and the curve's end as the most it hides, the others thicken evenly.
 - **Interiors** - a game with `AreaEnvironments` (SWBF2) switches to an area's environment while the camera is in it
   (`Formats/Levels/LevelReader.Interiors.cs`): an `AreaProximityEntityData` is linked to boxes, spheres and outlines, and
   its value, 1 inside them and falling to 0 over `ProximityDistance`, is the `Visibility` of a visual environment. Such an
@@ -122,8 +138,10 @@ it is. A level opened in the editor, not played, is built whole.
   light in the same codes (10 bits a channel, green running up the rows). The colour correction's sliders act on those
   codes. The result is bleached as it brightens (in ICtCp), then rolled off above a quarter of the screen's white, its hue
   kept: a low orange sun comes out peach, not red. All of it is baked into one lookup as the level loads, drawn by
-  `frostbite_grade.shader` as the `CurveMaterial` of s&box's `Tonemapping` (a mount material, `{level}_displaygrade`). Levels
-  without one, all of BF4's among them, take the s&box curve nearest their `TonemapMethod`, their sliders and their cube.
+  `frostbite_grade.shader` as the `CurveMaterial` of s&box's `Tonemapping` (a mount material, `{level}_displaygrade`).
+  Garden Warfare 2 has no HDR cubes; its lookup (`BakesFilmCurve`) is its engine's Tonemap shader: the film curve of the
+  `TonemapMethod`, then the `ColorGradingTexture` cube, then the sliders, both on sRGB codes. Other levels
+  without an HDR cube, all of BF4's among them, take the s&box curve nearest their `TonemapMethod`, their sliders and their cube.
 - **Lamps in physical units** - SWBF2 places its lights as `Pbr{Sphere,Tube,Spot,Rectangular}LightEntityData`
   (`Formats/Levels/LevelReader.Lamps.cs`): `Intensity` in lumens times a colour that isn't normalized, which is spread over
   the angle each shape shines into and brought to the scene's scale as the sun's is. They fall off as
@@ -238,6 +256,9 @@ it is. A level opened in the editor, not played, is built whole.
   one set of shapes for everything, so what stays put collides as shots see it, less its leaves and its panes of glass, and
   what can move as things bump into it, since the engine moves only solid shapes. An object whose blueprint has no physics is
   passed through: decals, vines, heaps of dirt, the mountains and clouds on the horizon.
+  Garden Warfare 2's shapes are Havok 2013's newer kind (`Fb2014CollisionReader`), its bodies are in the blueprint's physics
+  component, and what shots hit is one of the shapes of the body things bump into. Its materials have no names, so all of it
+  is the engine's default surface.
 - **How buildings come apart** (Battlefield 4) - a `BreakableModelEntityData` is a building or a wall whose mesh, collision
   and blueprint number its pieces alike (`BreakablePartComponentData`). Which of them hold on to each other, and what each is
   made of, is in a Havok Destruction resource beside the mesh (`{x}_physics_win32`, res type `4864737B`,
@@ -260,6 +281,6 @@ it is. A level opened in the editor, not played, is built whole.
   the event's quick match image. Both show in the main menu's map picker. Battlefront II has no picture of any map, so
   its maps are listed without one.
 
-Not read yet: the layer masks of Battlefront II's terrain, its baked lighting, and vehicles beyond their models, which
-can't be driven. Materials in neither a mesh variation nor the shader database fall back to name
+Not read yet: the layer masks of Battlefront II's terrain, its baked lighting, Garden Warfare 2's water and the rooms that
+reflect themselves there, and vehicles beyond their models, which can't be driven. Materials in neither a mesh variation nor the shader database fall back to name
 matching and can pick a window atlas or glass mask.

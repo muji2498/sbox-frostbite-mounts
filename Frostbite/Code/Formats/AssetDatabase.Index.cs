@@ -42,7 +42,7 @@ public sealed partial class AssetDatabase
 				w.Write( c.End is not null );
 				if ( c.End is { } end ) { Write( w, end.Data ); w.Write( end.Offset ); }
 			}
-			FileSystem.Save( w, Ebx.Values.Select( e => e.Data ).Concat( Res.Values.Select( e => e.Data ) ).Concat( Chunks.Values.Select( c => c.Data ) ).ToList() );
+			FileSystem.Save( w, AllData.ToList() );
 			SaveCache( IndexKey, data.ToArray() );
 		}
 		catch ( Exception e ) { Log?.Invoke( $"Couldn't save the index: {e.Message}" ); }

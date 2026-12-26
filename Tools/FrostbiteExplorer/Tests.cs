@@ -179,6 +179,9 @@ static partial class Program
         if (mode == "partstates") { RunPartStates(db, args[1], args[2]); return; }
         if (mode == "propsounds") { RunPropSounds(db); return; }
         if (mode == "levellist") { RunLevelList(db); return; }
+        if (mode == "subworlds") { RunSubWorlds(db, args[1]); return; }
+        if (mode == "waits") { RunWaits(db, args[1]); return; }
+        if (mode == "switchedparts") { RunSwitchedParts(db, args[1], args.Length > 2 ? int.Parse(args[2]) : 3); return; }
         if (mode == "sbskipped") { RunSbSkipped(); return; }
         if (mode == "sbpatch") { RunSbPatch(args[1], args.Length > 2 ? int.Parse(args[2]) : 0); return; }
         if (mode == "sbdelta") { RunSbDelta(args[1], args.Length > 2 ? int.Parse(args[2]) : 0, args.Length > 3 ? int.Parse(args[3]) : 512); return; }

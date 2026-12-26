@@ -12,6 +12,7 @@ Frostbite/                     s&box project (open frostbite.sbproj in the edito
     Formats/                   engine-independent Frostbite reader (no s&box dependency)
       FrostbiteFormats.cs      the reader interfaces a game's formats are picked through (data layout, MeshSet, texture, materials, baked light, terrain decals and scatter, collision, how buildings come apart)
       Fb2013/                  early Frostbite 3 (BF4, BFH): SuperBundleFileSystem, its MeshSet, texture, material, baked light, terrain decal and scatter readers, its Havok collision and destruction, and its own indexes (mesh variation databases, level shader databases)
+      Fb2014/                  Frostbite 2014 (PvZ GW2), where it differs from Fb2013: its MeshSet, texture, baked light, terrain and collision readers, and its G-buffer
       Fb2017/                  late Frostbite 3 (SWBF2, BFV): ManifestFileSystem and its MeshSet, texture and material readers, and its level render databases
       Dxbc/                    the games' compiled pixel shaders: bytecode, expressions, and their translation to HLSL
       Compression/             managed ZStd and LZ4 decoders (native DLLs can't be used in s&box)
@@ -46,6 +47,25 @@ the shared ones too - every gun's cartridges and the M32's grenades are BF4's am
 (`gameplay/weapons/textures/bulletgrenade_d`); sections they don't cover (glass, tape) fall back to name matching.
 Level meshes without a variation entry take theirs from the level's compiled shaders (see [maps.md](maps.md)).
 
+## Garden Warfare 2 materials
+Its data is laid out as Battlefield 4's, without a CAS: bundles are read from the superbundles, and `Update/Patch` patches
+them. Its materials share a set of physically based shader graphs (`art/shaders/props/pbr_object_base`...), whose parameter
+blocks name no textures. A mesh's own come from the variation databases: `Color`, `Normal`, and `ASM` with occlusion in
+red, smoothness in green and metalness in blue. `Fb2014GBuffer` reads what the graphs' passes write:
+
+- **the main pass** (four targets) - the normal as its place on a cube's face with smoothness, linear albedo with which
+  face, metalness, then the surface's light. The face is looked up in a cube map by the normal, which is where it's read
+  from. Occlusion is what the light around it is multiplied by.
+- **cut out foliage** (one target of integers) - the same surface packed: its normal on an octahedron, and the square root
+  of its occlusion.
+- **decals** (three targets) - blended into the main pass's, on the face of what's under them.
+- **glass** (two targets) - its light, and how much of what's behind shows through. What it's made of follows from how it
+  answers the sun, as in Battlefront II's.
+- **glows** (one target) - light of its own drawn over the scene, added to it or hiding some of it. A pass with one target
+  that reads its level's lights as well isn't read.
+
+A shader database's version says which generation wrote it (`ShaderDatabase.Layout`).
+
 ## Delta-patched bundles
 
 The patch keeps most of the expansions' bundles in non-cas superbundles as deltas
@@ -76,6 +96,12 @@ reading them. What was found is kept in the cache the mount is given (the engine
   chunk finds which of its blocks the drawn part starts at, and later ones read from there (`AssetDatabase.Textures.cs`).
 - **How far a delta-patched bundle was walked** (`PatchedBundle.cs`) - where its entries' blocks are is only known by going
   through what's before them, so it goes as far as it's asked to, and goes on from there.
+
+What has to be read of many files at once is read in the order it lies on the disk, close neighbours together
+(`ReadInOrder` in `IFrostbiteFileSystem.cs`): the bundles' headers for the index, and through `AssetDatabase.ReadEach` the
+ebx that the file guids, the assets of a type and the mesh variations are found from. A bundle stored whole
+(`WholeBundle.cs`) doesn't say where its assets are either, so it's gone through only as far as the last one the index takes
+from it, once it's known which those are.
 
 What isn't kept is read ahead (`AssetDatabase.Ahead.cs`): worker threads take meshes a few dozen at a time, fetch their data
 in the order it lies on the disk, decode it, and give each mesh out once all it reads is there, so the main thread never

@@ -109,7 +109,7 @@ public sealed class EbxReader
 	const uint Version2 = 0x0FB2D1CE, Version4 = 0x0FB4D1CE;
 
 	const int HeaderSize = 64, ImportSize = 32, FieldSize = 16, ClassSize = 16, InstanceSize = 4, ArraySize = 12;
-	const int GuidSize = 16;
+	const int FileGuidAt = 40, GuidSize = 16;
 
 	const uint NoText = uint.MaxValue;
 	// The top bit of a pointer: it's to an import, not one of the partition's own objects.
@@ -152,7 +152,7 @@ public sealed class EbxReader
 		_text = file.I32( 4 );
 		_instanceData = _text + textSize;
 		_arrayData = _instanceData + instanceSize;
-		FileGuid = file.Guid( 40 );
+		FileGuid = file.Guid( FileGuidAt );
 
 		int namesAt = HeaderSize + imports * ImportSize;
 		int fieldsAt = namesAt + namesSize;
@@ -192,6 +192,9 @@ public sealed class EbxReader
 	}
 
 	static int Aligned( int at, int alignment ) => alignment > 1 ? (at + alignment - 1) / alignment * alignment : at;
+
+	/// <summary>A partition's own guid, without reading the rest.</summary>
+	public static Guid ReadFileGuid( byte[] data ) => IsEbx( data ) ? new ByteView( data ).Guid( FileGuidAt ) : throw new InvalidDataException( "Not an EBX file" );
 
 	/// <summary>The guid of a partition's first object, without reading the rest; empty where it isn't exported.</summary>
 	public static Guid ReadRootInstanceGuid( byte[] data )

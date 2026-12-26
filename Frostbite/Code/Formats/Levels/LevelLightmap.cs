@@ -12,6 +12,7 @@ public readonly record struct LightmapPlace( Vector2 Scale, Vector2 Offset );
 /// sixteenths. Shares has how much of it is blue in red and how much is red in green, the rest being green. Direction is
 /// which way it comes from, from -1 to 1 along the level's z, y and x, and in alpha the share a
 /// flat surface gets of it by the way it faces, which the brightness already has in it. Sky, null without one, is how much of the sky a surface sees, in red.
+/// Without Shares, Brightness is the light in its colours as it is, and Direction is along the level's x, y and z.
 /// </summary>
 public sealed class LevelLightmap
 {

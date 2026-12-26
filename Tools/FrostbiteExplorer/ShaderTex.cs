@@ -29,7 +29,7 @@ static partial class Program
             {
                 var t = Frostbite.Fb2013.LevelShaderDatabases.Of(db).GraphTextures(mesh, s.MaterialId);
                 sections++; if (t.Count > 0) found++;
-                else if (Frostbite.Fb2013.MeshVariationIndex.Of(db).Textures(mesh, s.MaterialId, "levels/", "").Count == 0) { neither++; if (missing.Count < 40) missing.Add($"{mesh} [{s.MaterialName}] graph {GraphOf(db, mesh, s.MaterialId)}"); }
+                else if (Frostbite.Fb2013.MeshVariationIndex.Of(db).Textures(mesh, s.MaterialId).Count == 0) { neither++; if (missing.Count < 40) missing.Add($"{mesh} [{s.MaterialName}] graph {GraphOf(db, mesh, s.MaterialId)}"); }
                 if (filter != null && mesh.Contains(filter)) Console.WriteLine($"{mesh} [{s.MaterialName}] {string.Join(", ", t)}");
             }
         }

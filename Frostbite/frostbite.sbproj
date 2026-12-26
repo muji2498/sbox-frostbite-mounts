@@ -12,7 +12,8 @@
   "EditorReferences": null,
   "Mounts": [
     "bf4",
-    "swbf2"
+    "swbf2",
+    "pvzgw2"
   ],
   "IsStandaloneOnly": false,
   "AI": {

@@ -13,10 +13,12 @@ namespace Frostbite.Fb2013;
 /// and the static database the light baked into them, one set's probes after another's. The scene's also has where in the
 /// lightmap each placed mesh is. Based on Rime's Enlighten readers.
 /// </summary>
-public sealed class EnlightenReader : IBakedLightReader
+public class EnlightenReader : IBakedLightReader
 {
 	// In the scene's database. Its pointers are offsets into it.
-	const int MeshCountAt = 0x08, MeshesAt = 0x10, MeshSize = 48, SetCountAt = 0x2C, SetsAt = 0x30, SetSize = 0xF0;
+	const int MeshCountAt = 0x08, MeshesAt = 0x10, MeshSize = 48, SetSize = 0xF0;
+	protected virtual int SetCountAt => 0x2C;
+	protected virtual int SetsAt => 0x30;
 
 	// In a mesh's place in the lightmap: two rows of two, which only ever scale, how far over it is, and the key of the mesh and
 	// where it stands.
@@ -27,7 +29,8 @@ public sealed class EnlightenReader : IBakedLightReader
 		FirstProbeAt = 0xC8, ScatteredAt = 0xCC, CellsAt = 0xD0;
 
 	// In the static database.
-	const int LightCountAt = 8, LightsAt = 12, LightSize = 64;
+	protected const int LightCountAt = 8, LightsAt = 12;
+	const int LightSize = 64;
 
 	// The static resource's meta starts with whether it holds any light: a level whose light is all live has an empty one.
 	const int EnabledAt = 0;
@@ -58,14 +61,12 @@ public sealed class EnlightenReader : IBakedLightReader
 	{
 		if ( db.GetPartition( baked.Light )?.Root is not { } light || Resource( db, baked.Scene ) is not { } sceneInfo ) return null;
 		string Name( EbxObject o, string field ) => o?[field] is EbxPointer { External: { } x } && db.ResolveFileGuid( x.FileGuid, "" ) is { } name && db.Res.ContainsKey( name ) ? name : null;
-		if ( Name( light, "StaticIrradianceLumaTexture" ) is not { } brightness || Name( light, "StaticIrradianceChromaTexture" ) is not { } shares
-			|| Name( light, "StaticDirectionTexture" ) is not { } direction ) return null;
+		if ( Name( light, BrightnessField ) is not { } brightness || Name( light, "StaticDirectionTexture" ) is not { } direction ) return null;
+		var shares = SharesField is null ? null : Name( light, SharesField );
+		if ( SharesField is not null && shares is null ) return null;
 
-		var scene = new ByteView( db.GetResData( sceneInfo ) );
 		var places = new Dictionary<uint, LightmapPlace>();
-		foreach ( var (key, place) in scene.Array( scene.I64( MeshesAt ), scene.I32( MeshCountAt ), MeshSize, ( view, at ) => (view.U32( at + KeyAt ),
-			new LightmapPlace( new( view.F32( at + WidthAt ), view.F32( at + HeightAt ) ), new( view.F32( at + OffsetAt ), view.F32( at + OffsetAt + 4 ) ) )) ) )
-			places[key] = place;
+		foreach ( var (key, place) in ReadPlaces( new ByteView( db.GetResData( sceneInfo ) ) ) ) places[key] = place;
 
 		var guids = new Dictionary<string, Guid?>( StringComparer.OrdinalIgnoreCase );
 		return new LevelLightmap( ( mesh, transform ) =>
@@ -73,7 +74,7 @@ public sealed class EnlightenReader : IBakedLightReader
 			if ( !guids.TryGetValue( mesh, out var guid ) )
 				guids[mesh] = guid = db.GetPartition( mesh )?.Objects.FirstOrDefault( o => o.Type.EndsWith( "MeshAsset", StringComparison.Ordinal ) )?.InstanceGuid;
 			if ( guid is not { } known ) return null;
-			foreach ( uint key in EnlightenKey.Of( known, transform ) )
+			foreach ( uint key in EnlightenKey.Of( known, transform, UnscaledKeys ) )
 				if ( places.TryGetValue( key, out var place ) ) return place;
 			return null;
 		} )
@@ -86,6 +87,20 @@ public sealed class EnlightenReader : IBakedLightReader
 		};
 	}
 
+	// The static asset's textures of how bright the light on the meshes is and what colours it has, null where one texture is both.
+	protected virtual string BrightnessField => "StaticIrradianceLumaTexture";
+	protected virtual string SharesField => "StaticIrradianceChromaTexture";
+
+	// Whether a placed mesh's key has its rotation without its scale.
+	protected virtual bool UnscaledKeys => false;
+
+	// Where in the lightmap each placed mesh is, by its key.
+	protected virtual IEnumerable<(uint Key, LightmapPlace Place)> ReadPlaces( ByteView scene ) =>
+		scene.Array( scene.I64( MeshesAt ), scene.I32( MeshCountAt ), MeshSize, ( view, at ) => (view.U32( at + KeyAt ), ReadPlace( view, at )) );
+
+	protected static LightmapPlace ReadPlace( ByteView view, long at ) =>
+		new( new( view.F32( at + WidthAt ), view.F32( at + HeightAt ) ), new( view.F32( at + OffsetAt ), view.F32( at + OffsetAt + 4 ) ) );
+
 	public IReadOnlyList<string> ReadReflections( AssetDatabase db, LevelBakedLight baked ) =>
 		db.GetPartition( baked.Light )?.Root is { } light
 			? light.GetArray( "StaticCubeMapTextures" ).Select( t => t is EbxPointer { External: { } x } ? db.ResolveFileGuid( x.FileGuid, "" ) : null ).ToList()
@@ -95,7 +110,7 @@ public sealed class EnlightenReader : IBakedLightReader
 		db.GetPartition( asset )?.Root?["DatabaseResource"] is ulong rid ? db.ResByRid.GetValueOrDefault( rid ) : null;
 
 	// After a vector for each colour is one like them for how much of the sky is seen.
-	static BakedProbe[] ReadLight( ByteView data ) => data.Array( data.I64( LightsAt ), data.I32( LightCountAt ), LightSize,
+	protected virtual BakedProbe[] ReadLight( ByteView data ) => data.Array( data.I64( LightsAt ), data.I32( LightCountAt ), LightSize,
 		( view, at ) => new BakedProbe( Vector( view, at ), Vector( view, at + 16 ), Vector( view, at + 32 ), Math.Clamp( view.F32( at + 52 ) + view.F32( at + 60 ), 0, 1 ) ) );
 
 	// Null for the sets that aren't rooms: probes standing where single objects do, the ones of priority 0, which cover the
@@ -131,7 +146,7 @@ public sealed class EnlightenReader : IBakedLightReader
 	}
 
 	static Vector3 Position( ByteView view, long at ) => new( view.F32( at ), view.F32( at + 4 ), view.F32( at + 8 ) );
-	static Vector4 Vector( ByteView view, long at ) => new( view.F32( at ), view.F32( at + 4 ), view.F32( at + 8 ), view.F32( at + 12 ) );
+	protected static Vector4 Vector( ByteView view, long at ) => new( view.F32( at ), view.F32( at + 4 ), view.F32( at + 8 ), view.F32( at + 12 ) );
 
 	// Right, up, forward and where it stands; what's fourth in each isn't part of it.
 	static Matrix Rows( ByteView view, long at )

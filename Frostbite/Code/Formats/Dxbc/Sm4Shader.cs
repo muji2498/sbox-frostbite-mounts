@@ -82,6 +82,8 @@ public sealed class Sm4Shader
 	}
 
 	public List<(int Slot, string Name, int Offset, int Size, float[] Default)> Variables { get; } = new();
+	/// <summary>Which of the variables the code reads: a buffer lists all it holds.</summary>
+	public HashSet<string> Used { get; } = new();
 
 	void ReadResources( byte[] data, int body )
 	{
@@ -114,7 +116,9 @@ public sealed class Sm4Shader
 					def = new float[size / 4];
 					for ( int k = 0; k < def.Length; k++ ) def[k] = BitConverter.Int32BitsToSingle( (int)U32( data, body + defOffset + k * 4 ) );
 				}
-				Variables.Add( (slot, CString( data, body + (int)U32( data, ve ) ), start, size, def) );
+				var variable = CString( data, body + (int)U32( data, ve ) );
+				Variables.Add( (slot, variable, start, size, def) );
+				if ( (U32( data, ve + 12 ) & 2) != 0 ) Used.Add( variable ); // D3D_SVF_USED
 			}
 		}
 

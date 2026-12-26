@@ -184,9 +184,11 @@ public sealed partial class AssetDatabase
 				var materials = Formats.Materials?.Open( this, mesh, false, null );
 				for ( int s = 0; materials is not null && s < first.Sections.Count; s++ )
 				{
-					names.AddRange( materials.Candidates( first.Sections[s], s, out bool compiled ) );
+					var candidates = materials.Candidates( first.Sections[s], s, out bool compiled );
 					var named = materials.Named( first.Sections[s] );
-					var color = NamedMaps.Color( named );
+					var color = NamedMaps.Color( named, Conventions );
+					// Textures that only lie near the mesh are gone by where nothing names its own.
+					if ( compiled || materials.ListsSectionTextures || color is null ) names.AddRange( candidates );
 					// A map that's named is drawn as it is.
 					if ( TextureInfo is not null && (compiled || materials.ReadsShaderGraphs) ) keys.Add( new RecipeAhead( materials, first.Sections[s], compiled && color is null ) );
 					if ( color is null ) continue;
@@ -228,6 +230,24 @@ public sealed partial class AssetDatabase
 			_ => null,
 		};
 		cas.Prefetch( keys.Select( PlaceOf ).Where( place => place is not null ).Select( place => place.Value ), stop );
+	}
+
+	/// <summary>
+	/// What <paramref name="read"/> makes of each of many assets, for those it can read, gone through in the order they lie on the disk.
+	/// </summary>
+	internal Dictionary<EbxAssetInfo, T> ReadEach<T>( IReadOnlyList<EbxAssetInfo> assets, Func<EbxAssetInfo, T> read )
+	{
+		// How many are fetched at a time. Each time goes through the game's own files and then the patch's, so few times are quicker.
+		const int AtOnce = 16384;
+		var results = new Dictionary<EbxAssetInfo, T>( assets.Count );
+		var order = FileSystem is CasFileSystemBase cas ? cas.InOrder( assets, e => e.Data ) : assets;
+		for ( int i = 0; i < order.Count; i++ )
+		{
+			if ( i % AtOnce == 0 ) Fetch( order.Skip( i ).Take( AtOnce ), default );
+			try { results[order[i]] = read( order[i] ); }
+			catch { }
+		}
+		return results;
 	}
 
 	/// <summary>

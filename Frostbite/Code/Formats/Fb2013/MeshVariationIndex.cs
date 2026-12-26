@@ -34,12 +34,13 @@ public sealed class MeshVariationIndex
 				var watch = System.Diagnostics.Stopwatch.StartNew();
 				int before = _variations.Count;
 				var added = new List<((Guid, Guid) Key, Dictionary<string, Guid> Parameters)>();
-				foreach ( var e in _db.Ebx.Values )
+				// Under the folder, or the same folder under an expansion's root.
+				var under = _db.Ebx.Values.Where( e => IsDatabase( e.Name ) &&
+					(e.Name.StartsWith( databases, StringComparison.OrdinalIgnoreCase ) || e.Name.Contains( "/" + databases, StringComparison.OrdinalIgnoreCase )) ).ToList();
+				var data = _db.ReadEach( under, _db.GetEbxData );
+				foreach ( var e in under )
 				{
-					// Under the folder, or the same folder under an expansion's root.
-					if ( !e.Name.StartsWith( databases, StringComparison.OrdinalIgnoreCase ) && !e.Name.Contains( "/" + databases, StringComparison.OrdinalIgnoreCase ) ) continue;
-					if ( !IsDatabase( e.Name ) ) continue;
-					try { Index( new EbxReader( _db.GetEbxData( e ) ).ReadPartition(), added ); }
+					try { Index( new EbxReader( data[e] ).ReadPartition(), _variations, added ); }
 					catch { }
 				}
 				_db.Log?.Invoke( $"Indexed {_variations.Count - before} mesh variation materials under {databases} in {watch.ElapsedMilliseconds} ms" );
@@ -51,6 +52,40 @@ public sealed class MeshVariationIndex
 		}
 		Resolve( parameters, result, texturePrefixes );
 		return result;
+	}
+
+	// What the databases of the bundles meshes are in say, for what comes with no level.
+	readonly Dictionary<(Guid Mesh, Guid Material), Dictionary<string, Guid>> _bundled = new();
+	readonly HashSet<string> _bundlesRead = new( StringComparer.OrdinalIgnoreCase );
+	ILookup<string, EbxAssetInfo> _databases;
+
+	/// <summary>
+	/// A material's textures by shader parameter name: from the database in the mesh's own bundle, where the game gives what
+	/// comes with no level one to itself, else from the levels'.
+	/// </summary>
+	public Dictionary<string, string> Textures( string meshName, int materialId )
+	{
+		if ( Bundled( meshName, materialId ) is not { } parameters ) return Textures( meshName, materialId, "levels/", "" );
+		var result = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
+		Resolve( parameters, result, "" );
+		return result;
+	}
+
+	Dictionary<string, Guid> Bundled( string meshName, int materialId )
+	{
+		if ( _db.Conventions.SharedShaderBundles.Length == 0 || _db.BundleOf( meshName ) is not { } bundle || bundle.StartsWith( "levels/", StringComparison.OrdinalIgnoreCase ) ) return null;
+		lock ( _lock )
+		{
+			_databases ??= _db.Ebx.Values.Where( e => IsDatabase( e.Name ) ).ToLookup( e => _db.BundleOf( e.Name ), StringComparer.OrdinalIgnoreCase );
+			if ( _bundlesRead.Add( bundle ) )
+				foreach ( var e in _databases[bundle] )
+				{
+					try { Index( new EbxReader( _db.GetEbxData( e ) ).ReadPartition(), _bundled ); }
+					catch { }
+				}
+			var (mesh, material) = MeshMaterial( _db, meshName, materialId );
+			return material is null ? null : _bundled.GetValueOrDefault( (mesh.FileGuid, material.InstanceGuid) );
+		}
 	}
 
 	void Resolve( Dictionary<string, Guid> parameters, Dictionary<string, string> into, params string[] texturePrefixes )
@@ -121,8 +156,7 @@ public sealed class MeshVariationIndex
 		for ( int id = 0; MeshMaterial( _db, meshName, id ).Material is not null; id++ )
 		{
 			if ( VariationOf( meshName, id, variation ) is not { } varied ) continue;
-			var graph = shaders.GraphName( meshName, id, variation );
-			if ( varied.OwnShader && graph != shaders.GraphName( meshName, id ) ) return true;
+			if ( varied.OwnShader && shaders.ShaderName( meshName, id, variation ) != shaders.ShaderName( meshName, id ) ) return true;
 			if ( varied.Vectors.Count > 0 && shaders.GraphEmission( meshName, id, variation ) is { Pass.ShowsMovie: true } ) return true;
 		}
 		return false;
@@ -166,12 +200,18 @@ public sealed class MeshVariationIndex
 	}
 
 	// A material's (or material variation's) shader VectorParameters, over what's in the dictionary.
-	public static void ShaderVectors( EbxObject owner, Dictionary<string, Vector4> into )
+	public static void ShaderVectors( EbxObject owner, Dictionary<string, Vector4> into ) => ParameterVectors( owner?["Shader"] as EbxObject, into );
+
+	internal static void ParameterVectors( EbxObject shader, Dictionary<string, Vector4> into )
 	{
-		if ( owner?["Shader"] is not EbxObject shader ) return;
+		if ( shader is null ) return;
 		foreach ( var p in shader.GetArray( "VectorParameters" ).Select( EbxObject.From ) )
 			if ( p?["ParameterName"] is string name && p["Value"] is EbxObject v )
 				into[name] = new( Convert.ToSingle( v["x"] ?? 0f ), Convert.ToSingle( v["y"] ?? 0f ), Convert.ToSingle( v["z"] ?? 0f ), Convert.ToSingle( v["w"] ?? 0f ) );
+		// What it switches on or off.
+		foreach ( var p in shader.GetArray( "BoolParameters" ).Select( EbxObject.From ) )
+			if ( p?["ParameterName"] is string name && p["Value"] is bool on )
+				into[name] = new( on ? 1 : 0, 0, 0, 0 );
 	}
 
 	// A placed mesh material's shader vectors: its own VectorParameters over its shader graph's defaults, with an object
@@ -198,7 +238,7 @@ public sealed class MeshVariationIndex
 		return (mesh, material);
 	}
 
-	void Index( EbxPartition part, List<((Guid, Guid) Key, Dictionary<string, Guid> Parameters)> added )
+	static void Index( EbxPartition part, Dictionary<(Guid, Guid), Dictionary<string, Guid>> into, List<((Guid, Guid) Key, Dictionary<string, Guid> Parameters)> added = null )
 	{
 		foreach ( var entry in part.Root?.GetArray( "Entries" ) ?? new() )
 		{
@@ -208,9 +248,9 @@ public sealed class MeshVariationIndex
 			{
 				if ( m?["Material"] is not EbxPointer { External: { } material } ) continue;
 				var key = (mesh.FileGuid, material.ClassGuid);
-				if ( _variations.ContainsKey( key ) ) continue;
+				if ( into.ContainsKey( key ) ) continue;
 				var parameters = TextureParameters( m );
-				if ( parameters.Count > 0 ) { _variations[key] = parameters; added.Add( (key, parameters) ); }
+				if ( parameters.Count > 0 ) { into[key] = parameters; added?.Add( (key, parameters) ); }
 			}
 		}
 	}

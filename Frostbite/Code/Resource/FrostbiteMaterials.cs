@@ -137,7 +137,7 @@ sealed partial class FrostbiteMaterials
 		var variation = _sources.Named( section );
 		LoadProfile.Add( "  variation db", t );
 		// A camo shader, a soldier's say: its Diffuse is a mask, the colour is the ColorMask.
-		var diffuse = (UsesColorMask ? NamedMaps.Of( variation, "ColorMask" ) : null) ?? NamedMaps.Color( variation );
+		var diffuse = (UsesColorMask ? NamedMaps.Of( variation, "ColorMask" ) : null) ?? NamedMaps.Color( variation, _db.Conventions );
 		if ( diffuse is not null && _host.LoadTexture( diffuse ) is { } diffuseTex )
 		{
 			var diffuseSuffix = Classify( diffuse ).Suffix;
@@ -448,13 +448,14 @@ sealed partial class FrostbiteMaterials
 	bool IsSmoothnessMap( string textureName, bool compiled ) =>
 		_db.Conventions.SmoothnessMapSuffix is { } wanted && Classify( textureName, compiled ).Suffix == wanted && !IsShared( textureName, compiled );
 
-	// The smoothness channel of a packed specular map, drawn as roughness. Stored as sRGB, the GPU would have decoded it.
+	// The smoothness channel of a packed specular map, drawn as roughness, with the occlusion and metalness it may hold beside
+	// it. Stored as sRGB, the GPU would have decoded it.
 	void SetSmoothness( Material material, string texture )
 	{
 		if ( _host.LoadTexture( texture ) is not { } smoothness ) return;
 		material.Set( "g_tSmoothness", smoothness );
 		bool srgb = TryReadTexture( texture )?.IsSrgb == true;
-		material.Set( "g_vSmoothnessMap", new Vector4( _db.Conventions.SmoothnessChannel, srgb ? 1 : 0, 0, 1 ) );
+		material.Set( "g_vSmoothnessMap", new Vector4( _db.Conventions.SmoothnessChannel, srgb ? 1 : 0, _db.Conventions.SmoothnessMapHoldsSurface ? 1 : 0, 1 ) );
 	}
 
 	static readonly string[] SharedWords ={ "detail", "colorbreakup", "grunge", "weather", "scarring", "splash", "snowflake", "rain", "dirt_tiling", "gradient", "mask", "soot", "drip", "envmap" };

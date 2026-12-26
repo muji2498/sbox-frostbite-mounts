@@ -16,16 +16,23 @@ public sealed class AntLibrary
 	readonly List<AntBank> _shared = new();
 	readonly Dictionary<string, AntObject> _controllerByName = new( StringComparer.OrdinalIgnoreCase );
 
+	static bool IsClipController( AntObject o ) => o.Type is "ClipControllerData" or "ClipControllerAsset";
+
 	public AntLibrary( AntBank animationSet, IEnumerable<AntBank> shared = null, GameConventions conventions = null )
 	{
 		Set = animationSet;
 		_conventions = conventions ?? GameConventions.Default;
 		if ( shared is not null ) _shared.AddRange( shared );
 		foreach ( var o in Set.Objects )
-			if ( o.Type == "ClipControllerData" && o.Name is { } n ) _controllerByName.TryAdd( n, o );
+			if ( IsClipController( o ) && o.Name is { } n ) _controllerByName.TryAdd( n, o );
 		foreach ( var o in Set.Objects )
-			if ( o.Type == "ClipControllerData" && o["Anim"] is Guid anim && anim != Guid.Empty )
-				_clipByAnim.TryAdd( anim, o );
+		{
+			if ( !IsClipController( o ) ) continue;
+			if ( o["Anim"] is Guid anim && anim != Guid.Empty ) _clipByAnim.TryAdd( anim, o );
+			if ( o["Anims"] is object[] anims )
+				foreach ( var a in anims.OfType<Guid>() )
+					if ( a != Guid.Empty ) _clipByAnim.TryAdd( a, o );
+		}
 	}
 
 	public static AntLibrary Load( AssetDatabase db, Action<string> log = null )
@@ -39,7 +46,7 @@ public sealed class AntLibrary
 			try
 			{
 				var bank = new AntBank( db.GetResData( res ) );
-				if ( bank.Packaging != 3 || !bank.Objects.Any( o => o.Type == "ClipControllerData" ) ) continue;
+				if ( bank.Packaging != 3 || !bank.Objects.Any( IsClipController ) ) continue;
 				log?.Invoke( $"Animation set: {name} ({bank.Objects.Count} objects)" );
 				return new AntLibrary( bank, SharedBanks( db, name, log ).ToList(), db.Conventions );
 			}
@@ -246,7 +253,10 @@ public sealed class AntLibrary
 		var clip = ClipFor( anim );
 		var channels = Channels( anim, clip );
 		if ( channels is null ) return null;
-		return AntDecoder.Decode( anim, channels, clip?.Get( "FPS", 30f ) ?? 30f );
+		var decoded = AntDecoder.Decode( anim, channels, clip?.Get( "FPS", 30f ) ?? 30f );
+		if ( decoded is not null && clip is not null && (Convert.ToInt32( clip["Modes"] ?? 0 ) & 4) != 0 )
+			decoded.Additive = true;
+		return decoded;
 	}
 
 	public List<(string Name, AntChannelKind Kind)> Channels( AntObject anim, AntObject clip = null )
@@ -272,6 +282,10 @@ public sealed class AntLibrary
 
 		var dofMap = Find( clip?["ChannelToDofAsset"] is Guid c ? c : Guid.Empty )
 			?? Find( anim["ChannelToDofAsset"] is Guid ac ? ac : Guid.Empty );
+		if ( dofMap?["DofIds"] is ushort[] shortDofs )
+			return MapDofIds( shortDofs.Select( id => (uint)id ) );
+		if ( dofMap?["DofIds"] is uint[] intDofs )
+			return MapDofIds( intDofs );
 		var index = dofMap?["IndexData"] as byte[];
 		if ( index is null ) return slots;
 
@@ -282,6 +296,44 @@ public sealed class AntLibrary
 		foreach ( var i in ids )
 			channels.Add( i < slots.Count ? slots[i] : ($"dof_{i}", AntChannelKind.Other) );
 		return channels;
+	}
+
+	Dictionary<uint, (string Name, AntChannelKind Kind)> _dofs;
+
+	List<(string Name, AntChannelKind Kind)> MapDofIds( IEnumerable<uint> dofIds )
+	{
+		if ( _dofs is null )
+		{
+			_dofs = new Dictionary<uint, (string, AntChannelKind)>();
+			foreach ( var rig in Set.Objects.Where( o => o.Type == "RigAsset" ) )
+			{
+				uint[] ids = rig["DofIds"] switch
+				{
+					uint[] u => u,
+					ushort[] s => s.Select( x => (uint)x ).ToArray(),
+					_ => Array.Empty<uint>(),
+				};
+				uint[] starts = rig["DofSetIdIndices"] switch
+				{
+					uint[] u => u,
+					ushort[] s => s.Select( x => (uint)x ).ToArray(),
+					_ => Array.Empty<uint>(),
+				};
+				var sets = rig["RigDofSets"] as object[] ?? Array.Empty<object>();
+				for ( int s = 0; s < sets.Length && s < starts.Length; s++ )
+				{
+					var setObj = sets[s] is Guid g ? Find( g ) : null;
+					var setSlots = (setObj?["Slots"] as object[] ?? Array.Empty<object>()).OfType<AntObject>().ToList();
+					for ( int i = 0; i < setSlots.Count; i++ )
+					{
+						long at = starts[s] + i;
+						if ( at < ids.Length )
+							_dofs.TryAdd( ids[at], (CleanName( setSlots[i]["Name"] as string ), Kind( setSlots[i].Get( "Type", 0u ) )) );
+					}
+				}
+			}
+		}
+		return dofIds.Select( id => _dofs.TryGetValue( id, out var c ) ? c : ($"dof_{id}", AntChannelKind.Other) ).ToList();
 	}
 
 	const int DeltaTrajectorySlots = 8;

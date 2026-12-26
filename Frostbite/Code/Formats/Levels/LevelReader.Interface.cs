@@ -108,7 +108,7 @@ public sealed partial class LevelReader
 	{
 		if ( depth > 8 || Deref( source ) is not { } o ) return null;
 		if ( iface is not null && ReferenceEquals( o, iface ) )
-			return _fieldValues.TryGetValue( field, out var value ) && bool.TryParse( value, out var b ) ? b : null;
+			return _fieldValues.TryGetValue( field, out var value ) && bool.TryParse( value?.Split( ' ' )[^1], out var b ) ? b : null;
 		EbxObject feed;
 		switch ( o.Type )
 		{

@@ -117,6 +117,9 @@ public sealed partial class AssetDatabase : IDisposable
 			}
 		}
 
+		// An asset known by its turn in a bundle has the same turn after an update, and seldom the same place: that's found first.
+		FileSystem.Find( AllData );
+		foreach ( var e in Ebx.Values ) if ( e.Data.IsListed ) e.Data = FileSystem.Placed( e.Data );
 		// Hashes tell the game's data apart; from here on it's by its place, which takes no looking up.
 		Fingerprint();
 		foreach ( var e in Ebx.Values ) e.Data = FileSystem.Placed( e.Data );
@@ -126,6 +129,8 @@ public sealed partial class AssetDatabase : IDisposable
 		Log?.Invoke( $"Indexed {Ebx.Count} ebx, {Res.Count} res, {Chunks.Count} chunks from {Bundles.Count} bundles in {watch.ElapsedMilliseconds} ms" );
 		SaveIndex();
 	}
+
+	IEnumerable<DataRef> AllData => Ebx.Values.Select( e => e.Data ).Concat( Res.Values.Select( e => e.Data ) ).Concat( Chunks.Values.Select( c => c.Data ) );
 
 	// A bundle that loads just the end of a chunk says which of its stored bytes hold it, whoever has the whole.
 	void NoteEnd( ChunkAssetInfo chunk, BundleChunkEntry entry )
@@ -161,8 +166,17 @@ public sealed partial class AssetDatabase : IDisposable
 		return data is null ? null : new EbxReader( data ).ReadPartition();
 	}
 
-	public byte[] GetEbxData( EbxAssetInfo info ) =>
-		ReadKept( info, info.OriginalSize, () => FileSystem.GetData( info.Data, info.Data.IsPatched ? -1 : (int)info.OriginalSize ) );
+	/// <summary>The name of the bundle an EBX asset is in, without its platform's folder; null when it isn't known.</summary>
+	public string BundleOf( string ebx )
+	{
+		if ( !Ebx.TryGetValue( ebx, out var info ) || info.BundleIndex < 0 || info.BundleIndex >= Bundles.Count ) return null;
+		var name = Bundles[info.BundleIndex];
+		return name[(name.IndexOf( '/' ) + 1)..];
+	}
+
+	public byte[] GetEbxData( EbxAssetInfo info ) => ReadKept( info, info.OriginalSize, () => ReadEbx( info ) );
+
+	byte[] ReadEbx( EbxAssetInfo info ) => FileSystem.GetData( info.Data, info.Data.IsPatched ? -1 : (int)info.OriginalSize );
 
 	public byte[] GetEbxData( string name ) => Ebx.TryGetValue( name, out var info ) ? GetEbxData( info ) : null;
 

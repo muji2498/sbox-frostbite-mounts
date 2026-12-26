@@ -178,7 +178,7 @@ public static class EffectReader
 			MaxCount = Math.Max( 1, Convert.ToInt32( template["MaxCount"] ?? 100 ) ),
 			TimeScale = template.Get( "TimeScale", 1f ) is > 0 and var ts ? ts : 1,
 			Emissive = template.Get( "Emissive", false ),
-			Repeat = template.Get( "RepeatParticleSpawning", true ),
+			Repeat = template.Get( "RepeatParticleSpawning", true ) || db.Conventions.EndlessEmitters && template.Get( "Lifetime", 0f ) == 0,
 		};
 		float far = template.Get( "CullFadeFarDistance", 0f ) + template.Get( "CullFadeFarRange", 0f );
 		if ( far > 0 ) info.CullDistance = far;

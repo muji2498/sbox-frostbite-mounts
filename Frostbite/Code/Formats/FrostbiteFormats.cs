@@ -22,6 +22,11 @@ public sealed record FrostbiteFormats
 	// Null where the light baked for the game's levels isn't read.
 	public IBakedLightReader BakedLight { get; init; }
 
+	public TerrainTreeLayout TerrainTree { get; init; } = new();
+
+	// Null where the shaders that draw the layers of the game's terrains aren't read.
+	public ITerrainCombinationReader TerrainCombinations { get; init; }
+
 	// Null where what's drawn over the game's terrains isn't read.
 	public ITerrainDecalReader TerrainDecals { get; init; }
 
@@ -147,7 +152,7 @@ public interface IMaterialSource
 /// <summary>Which of the textures a material's parameters name are the maps it's drawn with.</summary>
 public static class NamedMaps
 {
-	public static string Color( Dictionary<string, string> named ) => Of( named, "Diffuse", "DiffuseAlpha", "TextureDiffuse", "DiffuseMap" );
+	public static string Color( Dictionary<string, string> named, GameConventions conventions ) => Of( named, conventions.ColorMapParameters );
 	public static string Normal( Dictionary<string, string> named ) => Of( named, "Normal", "TextureNormal", "NormalMap" );
 
 	/// <summary>The texture of the first parameter there is, else of one whose name ends in the first name.</summary>

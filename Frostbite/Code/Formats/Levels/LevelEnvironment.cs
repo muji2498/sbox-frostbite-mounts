@@ -42,6 +42,8 @@ public sealed partial class LevelEnvironment
 	public bool FogFromGradient { get; private set; }
 	// The most the fog hides (TransparencyFadeClamp).
 	public float FogMaxOpacity { get; private set; } = 1;
+	// How the fog thickens from its start to its end: a cubic's terms, the highest power's first (Curve). Null thickens evenly.
+	public Vector4? FogCurve { get; private set; }
 	public bool HeightFogEnabled { get; private set; }
 	public float HeightFogAltitude { get; private set; }
 	public float HeightFogDepth { get; private set; }
@@ -56,6 +58,9 @@ public sealed partial class LevelEnvironment
 	public float PanoramicRotation { get; private set; }
 	public float PanoramicTile { get; private set; } = 1;
 	public float SkyBrightness => _skyLuminance * LuminanceToScene;
+	// Whether the panorama is a lat-long picture of all there is to see (HdriTexture), below the horizon too. Its sky gradient is
+	// then the same picture blurred and turned as it is, which the fog has its colours from whichever way one looks.
+	public bool SkyIsWhole { get; private set; }
 	// The sun disc's angular radius (radians); 0 for none.
 	public float SunSize { get; private set; }
 	public Vector3 SunDiscColor => _sunColor * _sunScale * LuminanceToScene;
@@ -82,12 +87,15 @@ public sealed partial class LevelEnvironment
 	// The cube that grades light before it's mapped to the display (see DisplayGrade), in place of a tonemap curve and the cube above.
 	public string HdrColorGradingTexture { get; private set; }
 	// Whether light is mapped to the display that way, graded or not: a level of an engine with HDR grades that has no cube of the other kind alone.
-	public bool MapsLightToDisplay => _hasHdrGrade && (HdrColorGradingTexture is not null || ColorGradingTexture is null);
+	// So is one whose engine's film curve is known, which comes before the cube above.
+	public bool MapsLightToDisplay => FilmsLight || _hasHdrGrade && (HdrColorGradingTexture is not null || ColorGradingTexture is null);
+	public bool FilmsLight { get; private set; }
 	bool _hasHdrGrade;
 
 	// Whether it grades light the same as another does.
 	public bool GradesAs( LevelEnvironment other ) => HdrColorGradingTexture == other.HdrColorGradingTexture && HasColorCorrection == other.HasColorCorrection
-		&& Brightness == other.Brightness && Contrast == other.Contrast && Saturation == other.Saturation;
+		&& Brightness == other.Brightness && Contrast == other.Contrast && Saturation == other.Saturation
+		&& FilmsLight == other.FilmsLight && (!FilmsLight || TonemapMethod == other.TonemapMethod && ColorGradingTexture == other.ColorGradingTexture);
 
 	// FilmGrainComponentData's colour scale, 0 when off.
 	public float FilmGrain { get; private set; }
@@ -102,6 +110,9 @@ public sealed partial class LevelEnvironment
 	public float WindDirection { get; private set; }
 	public float WindStrength { get; private set; }
 	public string ScreenEffect { get; private set; }
+
+	// SkyType's lat-long picture; the others are the panorama and its layers.
+	const int WholeSky = 1;
 
 	internal static LevelEnvironment Blend( AssetDatabase db, IEnumerable<EbxPartition> blueprints )
 	{
@@ -200,6 +211,7 @@ public sealed partial class LevelEnvironment
 					FogEnd = c.Get( "End", 0f );
 					_fogColor = Vec3( c, "FogColor" );
 					FogFromGradient = c.Get( "FogGradientEnable", false );
+					if ( db.Conventions.FogFollowsCurve && c.GetObject( "Curve" ) is not null ) FogCurve = Vec4( c, "Curve" );
 					FogMaxOpacity = c.Fields.ContainsKey( "TransparencyFadeClamp" ) ? Math.Clamp( c.Get( "TransparencyFadeClamp", 1f ), 0f, 1f ) : 1;
 					if ( FogMaxOpacity <= 0 ) FogMaxOpacity = 1;
 					HeightFogEnabled = c.Get( "HeightFogEnable", false );
@@ -215,6 +227,17 @@ public sealed partial class LevelEnvironment
 						PanoramicRotation = c.Get( "PanoramicRotation", 0f );
 						PanoramicTile = c.Get( "PanoramicTileFactor", 1f );
 						PanoramicAlphaTexture = c["PanoramicAlphaTexture"] is EbxPointer { External: { } alpha } ? db.ResolveFileGuid( alpha.FileGuid, "" ) : null;
+						SkyIsWhole = false;
+					}
+					if ( Convert.ToInt32( c["SkyType"] ?? 0 ) == WholeSky && c["HdriTexture"] is EbxPointer { External: { } whole } )
+					{
+						PanoramicTexture = db.ResolveFileGuid( whole.FileGuid, "" );
+						PanoramicUV = new Vector4( 0, 1, -1, 1 );
+						// In degrees, and as the sun's bearing is: from z towards x.
+						PanoramicRotation = (90 - c.Get( "HdriRotation", 0f )) * MathF.PI / 180;
+						PanoramicTile = 1;
+						PanoramicAlphaTexture = null;
+						SkyIsWhole = true;
 					}
 					SkyGradientTexture = c["SkyGradientTexture"] is EbxPointer { External: { } gradient } ? db.ResolveFileGuid( gradient.FileGuid, "" ) : null;
 					_skyLuminance = c["LuminanceScale"] as float? ?? c.Get( "BrightnessScale", 1f );
@@ -236,6 +259,7 @@ public sealed partial class LevelEnvironment
 						: c["MinEV"] is float minEv && c["MaxEV"] is float maxEv ? (minEv, MathF.Max( minEv, maxEv )) : null;
 					BloomScale = Vec3( c, "BloomScale" ).x;
 					TonemapMethod = Convert.ToInt32( c["TonemapMethod"] ?? 2 );
+					FilmsLight = db.Conventions.BakesFilmCurve;
 					break;
 
 				case "FilmGrainComponentData":

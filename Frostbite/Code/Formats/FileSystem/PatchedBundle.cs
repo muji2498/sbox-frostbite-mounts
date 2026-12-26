@@ -15,6 +15,7 @@ public sealed class PatchedBundle
 	readonly int _baseFile, _patchFile;
 	readonly long _baseData, _deltaData;
 	readonly int _baseLength, _deltaLength;
+	readonly FileStretch _base, _delta;
 	readonly object _lock = new();
 	readonly record struct Segment( long Out, int Length, int Base, int BaseLength, uint Op, int Delta, int DeltaLength )
 	{
@@ -31,28 +32,33 @@ public sealed class PatchedBundle
 		(_fs, _index) = (fs, index);
 		(_baseFile, _baseData, _baseLength) = (baseFile, baseData, baseLength);
 		(_patchFile, _deltaData, _deltaLength) = (patchFile, deltaData, deltaLength);
+		(_base, _delta) = (new FileStretch( fs, baseFile, baseData, baseLength ), new FileStretch( fs, patchFile, deltaData, deltaLength ));
 	}
 
-	// Reads a delta-patched bundle; baseFile -1 is a delta against nothing.
-	public static BundleData Read( CasFileSystemBase fs, int index, int patchFile, long patchOffset, int patchSize,
-		int baseFile, long baseOffset, int baseSize, out PatchedBundle patched )
+	// A delta starts with four words, the last two the sizes of its edits to the bundle's header and of those to its data.
+	const int DeltaHead = 16;
+
+	/// <summary>How long the header is of a delta that a reader is at, edits and all.</summary>
+	public static int HeaderSize( DataReader r ) => r.Remaining < DeltaHead ? 0 : DeltaHead + (int)BE( r.Buffer, r.Position + 8 );
+
+	/// <summary>
+	/// Reads a delta-patched bundle from the header of its delta and that of the bundle it's against, which is nowhere for a
+	/// delta against nothing.
+	/// </summary>
+	public static BundleData Read( CasFileSystemBase fs, int index, in DataRef delta, byte[] edits, in DataRef original, byte[] source, out PatchedBundle patched )
 	{
 		patched = null;
-		bool hasBase = baseFile >= 0;
-		if ( patchSize < 20 || hasBase && baseSize < 4 ) return null;
-		var head = fs.ReadRaw( patchFile, patchOffset, 16 );
-		if ( BE( head, 0 ) != 1 ) return null;
-		int headerSection = (int)BE( head, 8 ), dataSection = (int)BE( head, 12 );
-		if ( 16L + headerSection + dataSection != patchSize ) return null;
+		if ( edits is null || edits.Length < DeltaHead + 4 || BE( edits, 0 ) != 1 ) return null;
+		int headerSection = (int)BE( edits, 8 ), dataSection = (int)BE( edits, 12 );
+		if ( (long)DeltaHead + headerSection + dataSection != delta.Size ) return null;
 
-		int baseHeader = hasBase ? (int)BE( fs.ReadRaw( baseFile, baseOffset, 4 ), 0 ) : 0;
-		if ( hasBase && (baseHeader <= 0 || 4L + baseHeader > baseSize) ) return null;
-		var edits = fs.ReadRaw( patchFile, patchOffset + 16, headerSection );
-		var source = hasBase ? fs.ReadRaw( baseFile, baseOffset + 4, baseHeader ) : Array.Empty<byte>();
+		bool hasBase = original.IsRaw;
+		if ( hasBase && (source is not { Length: > 4 } || source.Length != 4L + BE( source, 0 )) ) return null;
+		source ??= new byte[4];
 
-		var header = new MemoryStream( (int)BE( edits, 0 ) + 4 );
-		header.Write( edits, 0, 4 );
-		int p = 4, b = 0;
+		var header = new MemoryStream( (int)BE( edits, DeltaHead ) + 4 );
+		header.Write( edits, DeltaHead, 4 );
+		int p = DeltaHead + 4, b = 4;
 		while ( p + 4 <= edits.Length )
 		{
 			uint op = BE( edits, p );
@@ -66,7 +72,7 @@ public sealed class PatchedBundle
 				default: throw new InvalidDataException( $"unknown bundle header edit {op:X8}" );
 			}
 		}
-		if ( header.Length - 4 != BE( edits, 0 ) ) throw new InvalidDataException( "patched bundle header has the wrong size" );
+		if ( header.Length - 4 != BE( edits, DeltaHead ) ) throw new InvalidDataException( "patched bundle header has the wrong size" );
 
 		var bundle = BinaryBundle.Read( header.ToArray() );
 		long offset = 0;
@@ -74,8 +80,8 @@ public sealed class PatchedBundle
 		foreach ( var e in bundle.Res ) { e.Data = DataRef.Patched( index, offset, (int)e.OriginalSize ); offset += e.OriginalSize; }
 		foreach ( var c in bundle.Chunks ) { c.Data = DataRef.Patched( index, offset, (int)c.OriginalSize ); offset += c.OriginalSize; }
 
-		patched = new PatchedBundle( fs, index, baseFile, baseOffset + 4 + baseHeader, hasBase ? baseSize - 4 - baseHeader : 0,
-			patchFile, patchOffset + 16 + headerSection, dataSection );
+		patched = new PatchedBundle( fs, index, original.File, original.Offset + source.Length, hasBase ? original.Size - source.Length : 0,
+			delta.File, delta.Offset + edits.Length, dataSection );
 		return bundle;
 	}
 
@@ -112,6 +118,42 @@ public sealed class PatchedBundle
 		return CasBlocks.DecodePatched( baseBytes, delta );
 	}
 
+	/// <summary>Where its data starts: in the bundle the delta is against, if there is one.</summary>
+	internal DataRef Start => _baseLength > 0 ? DataRef.Raw( _baseFile, _baseData, 0 ) : DataRef.Raw( _patchFile, _deltaData, 0 );
+
+	/// <summary>
+	/// Where what a part of it is made from lies. Past what's been walked, that's all from there on that it can reach to at
+	/// most, or nothing where the part is a long way on.
+	/// </summary>
+	internal IEnumerable<DataRef> Places( long offset, int size )
+	{
+		const long LongWay = 1024 * 1024;
+		lock ( _lock )
+		{
+			if ( _segments is null ) LoadWalk();
+			long walked = _segments.Count == 0 ? 0 : _segments[^1].End, end = offset + size;
+			var places = new List<DataRef>();
+			if ( end <= walked )
+			{
+				for ( int i = FindSegment( _segments, offset ); i < _segments.Count && _segments[i].Out < end; i++ )
+				{
+					var s = _segments[i];
+					if ( s.BaseLength > 0 ) places.Add( DataRef.Raw( _baseFile, _baseData + s.Base, s.BaseLength ) );
+					if ( s.DeltaLength > 0 ) places.Add( DataRef.Raw( _patchFile, _deltaData + s.Delta, s.DeltaLength ) );
+				}
+			}
+			else if ( end - walked <= LongWay )
+			{
+				DataRef On( int file, long data, int from, int length ) => DataRef.Raw( file, data + from, (int)Math.Min( Math.Max( end - walked, FileStretch.FirstPiece ), length - from ) );
+				int inBase = 0, inDelta = 0;
+				foreach ( var s in _segments ) (inBase, inDelta) = (Math.Max( inBase, s.Base + s.BaseLength ), Math.Max( inDelta, s.Delta + s.DeltaLength ));
+				if ( inBase < _baseLength ) places.Add( On( _baseFile, _baseData, inBase, _baseLength ) );
+				if ( inDelta < _deltaLength ) places.Add( On( _patchFile, _deltaData, inDelta, _deltaLength ) );
+			}
+			return places;
+		}
+	}
+
 	// The segments a stretch of the output comes from.
 	Segment[] Segments( long from, long to )
 	{
@@ -119,6 +161,8 @@ public sealed class PatchedBundle
 		{
 			if ( _segments is null ) LoadWalk();
 			while ( (_segments.Count == 0 || _segments[^1].End < to) && WalkOn() ) { }
+			_base.Release();
+			_delta.Release();
 			int first = _segments.Count == 0 ? 0 : FindSegment( _segments, from ), last = first;
 			while ( last < _segments.Count && _segments[last].Out < to ) last++;
 			return _segments.GetRange( first, last - first ).ToArray();
@@ -185,16 +229,13 @@ public sealed class PatchedBundle
 	// first in a bundle and the chunks last, so what's asked for early on takes only the start of it.
 	IEnumerable<Segment> Walk()
 	{
-		var d = new DataReader( _fs.ReadRaw( _patchFile, _deltaData, _deltaLength ) );
 		long output = 0;
-		int basePos = 0;
+		int basePos = 0, deltaPos = 0;
 
-		// Each base block's 8 byte header; reading only those touches a fraction of the base's data.
 		(int Decompressed, int Stored) BaseBlock()
 		{
-			int n = Math.Min( 40, _baseLength - basePos );
-			if ( n <= 0 ) throw new InvalidDataException( "delta reads past its base" );
-			return CasBlocks.BlockSize( new DataReader( _fs.ReadRaw( _baseFile, _baseData + basePos, n ) ) );
+			if ( basePos >= _baseLength ) throw new InvalidDataException( "delta reads past its base" );
+			return CasBlocks.BlockSize( _base.At( basePos, CasBlocks.LongestHeader ) );
 		}
 
 		Segment Next( int length, int baseStart, int baseLength, uint op, int delta, int deltaLength )
@@ -204,11 +245,11 @@ public sealed class PatchedBundle
 			return segment;
 		}
 
-		while ( !d.Eof )
+		while ( deltaPos < _deltaLength )
 		{
-			uint op = d.ReadUInt32BE();
+			uint op = _delta.At( deltaPos, 4 ).ReadUInt32BE();
 			int type = (int)(op >> 28), count = (int)(op & 0x0FFFFFFF);
-			int start = d.Position;
+			int start = deltaPos += 4;
 			switch ( type )
 			{
 				case 0: // base blocks as they are
@@ -226,13 +267,14 @@ public sealed class PatchedBundle
 						int length = block.Decompressed;
 						for ( int i = 0; i < count; i++ )
 						{
+							var d = _delta.At( deltaPos, 4 + CasBlocks.LongestHeader );
 							d.ReadUInt16BE(); // where
 							length -= d.ReadUInt16BE(); // base bytes replaced
 							var spliced = CasBlocks.BlockSize( d );
 							length += spliced.Decompressed;
-							d.Position += spliced.Stored;
+							deltaPos += 4 + spliced.Stored;
 						}
-						yield return Next( length, basePos, block.Stored, op, start, d.Position - start );
+						yield return Next( length, basePos, block.Stored, op, start, deltaPos - start );
 						basePos += block.Stored;
 						break;
 					}
@@ -240,9 +282,9 @@ public sealed class PatchedBundle
 				case 2: // a base block edited byte by byte
 					{
 						var block = BaseBlock();
-						int length = d.ReadUInt16BE() + 1;
-						d.Position += count;
-						yield return Next( length, basePos, block.Stored, op, start, d.Position - start );
+						int length = _delta.At( deltaPos, 2 ).ReadUInt16BE() + 1;
+						deltaPos += 2 + count;
+						yield return Next( length, basePos, block.Stored, op, start, deltaPos - start );
 						basePos += block.Stored;
 						break;
 					}
@@ -250,9 +292,9 @@ public sealed class PatchedBundle
 				case 3: // new blocks
 					for ( int i = 0; i < count; i++ )
 					{
-						var block = CasBlocks.BlockSize( d );
-						yield return Next( block.Decompressed, -1, 0, 0x30000001, d.Position, block.Stored );
-						d.Position += block.Stored;
+						var block = CasBlocks.BlockSize( _delta.At( deltaPos, CasBlocks.LongestHeader ) );
+						yield return Next( block.Decompressed, -1, 0, 0x30000001, deltaPos, block.Stored );
+						deltaPos += block.Stored;
 					}
 					break;
 

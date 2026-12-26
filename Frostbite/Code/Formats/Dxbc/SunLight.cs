@@ -80,7 +80,7 @@ public sealed class SunLight( Sm4Expressions e )
 		scaled = e.IsConst( coverage );
 		var terms = Terms( light );
 		if ( terms is null ) return null;
-		var best = terms.Where( t => t.Any( IsColor ) && t.All( x => !ReadsSun( x ) || IsColor( x ) || IsFacing( x ) ) )
+		var best = terms.Where( t => t.Any( IsColor ) )
 			.OrderBy( t => t.Any( x => !ReadsSun( x ) && ReadsCamera( x ) ) ).ThenBy( t => t.Count ).FirstOrDefault();
 		// Nothing but a highlight: the surface is black, or clear.
 		if ( best is null ) return e.Zero;
@@ -106,7 +106,8 @@ public sealed class SunLight( Sm4Expressions e )
 		};
 	}
 
-	// What the sun enters into, multiplied out into products. Null when it's more than sums and products.
+	// What the sun enters into, multiplied out into products: those it enters only by its colour and how squarely it
+	// falls, as the rest are its highlight's. Null when there are too many.
 	List<List<int>> Terms( int id )
 	{
 		if ( !ReadsSun( id ) || IsColor( id ) || IsFacing( id ) ) return new() { new() { id } };
@@ -119,13 +120,13 @@ public sealed class SunLight( Sm4Expressions e )
 			case ScalarOp.Neg: return Product( e.Const( -1 ), n.A );
 			case ScalarOp.Select when ReadsSun( n.A ):
 				// Where the sun doesn't reach there's nothing.
-				return n.B == e.Zero ? Terms( n.C ) : n.C == e.Zero ? Terms( n.B ) : new() { new() { id } };
+				return n.B == e.Zero ? Terms( n.C ) : n.C == e.Zero ? Terms( n.B ) : new();
 			case ScalarOp.Select:
 				return Sum( Product( e.Combine( ScalarOp.Select, n.A, e.One, e.Zero ), n.B ), Product( e.Combine( ScalarOp.Select, n.A, e.Zero, e.One ), n.C ) );
 			case ScalarOp.Min or ScalarOp.Max when e.IsConst( n.B ): return Terms( n.A );
 			case ScalarOp.Min or ScalarOp.Max when e.IsConst( n.A ): return Terms( n.B );
 			default:
-				return new() { new() { id } };
+				return new();
 		}
 	}
 

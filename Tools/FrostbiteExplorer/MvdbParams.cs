@@ -17,7 +17,7 @@ static partial class Program
             var ms = db.ReadMeshSet(db.Res[mesh]);
             foreach (var sec in ms.Lods[0].Sections.Where(s => !string.IsNullOrEmpty(s.MaterialName)))
             {
-                var t = Frostbite.Fb2013.MeshVariationIndex.Of(db).Textures(mesh, sec.MaterialId, "levels/", "");
+                var t = Frostbite.Fb2013.MeshVariationIndex.Of(db).Textures(mesh, sec.MaterialId);
                 if (t.ContainsKey("Diffuse")) { withDiffuse++; continue; }
                 if (t.Count == 0) { none++; if (none % 25 == 1) Console.WriteLine($"  none: {mesh} [{sec.MaterialName}] mat {sec.MaterialId}"); continue; }
                 var key = string.Join(",", t.Keys.OrderBy(k => k));

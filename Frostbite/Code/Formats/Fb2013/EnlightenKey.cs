@@ -17,10 +17,13 @@ static class EnlightenKey
 	// How far from the edge of a step a value may have been where the key was made.
 	const float Edge = 0.03f;
 
-	/// <summary>The keys a placement may have, more than one where a value is so near the edge of a step that rounding decides.</summary>
-	public static IEnumerable<uint> Of( Guid mesh, Matrix transform )
+	/// <summary>
+	/// The keys a placement may have, more than one where a value is so near the edge of a step that rounding decides. The
+	/// rotation is that of its rows as they are, or, with <paramref name="unscaled"/>, without the scale in them.
+	/// </summary>
+	public static IEnumerable<uint> Of( Guid mesh, Matrix transform, bool unscaled = false )
 	{
-		var values = Values( transform );
+		var values = Values( transform, unscaled );
 		var steps = new List<int[]> { values.Select( v => (int)v ).ToArray() };
 		for ( int i = 0; i < values.Length; i++ )
 		{
@@ -49,14 +52,13 @@ static class EnlightenKey
 		return hash;
 	}
 
-	// The rotation is taken of the rows as they are: the game doesn't take the scale out first.
-	static float[] Values( System.Numerics.Matrix4x4 m )
+	static float[] Values( System.Numerics.Matrix4x4 m, bool unscaled )
 	{
-		var q = System.Numerics.Quaternion.CreateFromRotationMatrix( m );
+		var scale = new Vector3( new Vector3( m.M11, m.M12, m.M13 ).Length, new Vector3( m.M21, m.M22, m.M23 ).Length, new Vector3( m.M31, m.M32, m.M33 ).Length );
+		var q = System.Numerics.Quaternion.CreateFromRotationMatrix( unscaled ? System.Numerics.Matrix4x4.CreateScale( 1 / scale.x, 1 / scale.y, 1 / scale.z ) * m : m );
 		return new[]
 		{
-			m.M41 * 100, m.M42 * 100, m.M43 * 100, q.X * 10000, q.Y * 10000, q.Z * 10000, q.W * 10000,
-			new Vector3( m.M11, m.M12, m.M13 ).Length * 100, new Vector3( m.M21, m.M22, m.M23 ).Length * 100, new Vector3( m.M31, m.M32, m.M33 ).Length * 100,
+			m.M41 * 100, m.M42 * 100, m.M43 * 100, q.X * 10000, q.Y * 10000, q.Z * 10000, q.W * 10000, scale.x * 100, scale.y * 100, scale.z * 100,
 		}.Select( v => v + Half ).ToArray();
 	}
 }

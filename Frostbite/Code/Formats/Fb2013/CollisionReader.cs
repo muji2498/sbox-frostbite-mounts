@@ -11,7 +11,7 @@ namespace Frostbite.Fb2013;
 /// tree for each body down to boxes, hulls, balls, capsules, cylinders and packed meshes. Shapes that several places share are given for each.
 /// </summary>
 /// <remarks>Adapted from Rime's ShapeReader and HavokPhysicsData.</remarks>
-public sealed class CollisionReader : ICollisionReader
+public class CollisionReader : ICollisionReader
 {
 	// The resource's own header: arrays with a byte for each part that says which of the materials it's made of, and the materials.
 	const int PartMaterialsAt = 28, MaterialsAt = 40;
@@ -19,7 +19,7 @@ public sealed class CollisionReader : ICollisionReader
 	// A cylinder's hull has this many sides.
 	const int CylinderSides = 12;
 
-	const int MostNested = 32;
+	protected const int MostNested = 32;
 
 	static readonly ObjectCollision Nothing = new( Array.Empty<CollisionBody>() );
 
@@ -32,44 +32,46 @@ public sealed class CollisionReader : ICollisionReader
 	{
 		if ( Roles( db, mesh ) is not { } roles ) return null;
 		if ( roles.Length == 0 ) return Nothing;
-		var bodies = Shapes( db, $"{StemOf( mesh )}_physics_win32" );
+		var bodies = db.Res.TryGetValue( $"{StemOf( mesh )}_physics_win32", out var res ) ? WalkOf( db.GetResData( res ), res.ResMeta )?.Read() : null;
 		return bodies is null ? null : new ObjectCollision( bodies.Zip( roles, ( shapes, role ) => new CollisionBody( role, shapes ) ).ToList() );
 	}
 
-	/// <summary>The shapes of each body a physics resource has; null where there's no such resource.</summary>
-	public static IReadOnlyList<IReadOnlyList<CollisionShape>> Shapes( AssetDatabase db, string resource )
+	// The shapes of a physics resource; null where it has no objects.
+	private protected virtual Walk WalkOf( byte[] data, byte[] meta ) => HavokImage.Read( data, meta ) is { } image ? new Walk( image, data ) : null;
+
+	/// <summary>What each body an object collides as is for, in the order its resource has them: none for one that's passed through, null where it doesn't say.</summary>
+	protected virtual CollisionRole[] RolesOf( EbxObject entity )
 	{
-		if ( !db.Res.TryGetValue( resource, out var res ) ) return null;
-		var data = db.GetResData( res );
-		return HavokImage.Read( data, res.ResMeta ) is { } image ? new Walk( image, data ).Read() : null;
+		if ( Deref( entity["PhysicsData"] ) is { } physics )
+			return physics.GetArray( "RigidBodies" ).Select( Deref ).Select( b => (CollisionRole)Convert.ToInt32( b?["RigidBodyType"] ?? 0 ) ).ToArray();
+		// Objects of other kinds have what they collide as elsewhere.
+		return entity.Type == "StaticModelEntityData" ? Array.Empty<CollisionRole>() : null;
 	}
 
 	// A blueprint "{x}" draws the mesh "{x}_mesh" and collides as "{x}_physics_win32".
 	static string StemOf( string mesh ) => mesh[..^"_mesh".Length];
 
-	static CollisionRole[] Roles( AssetDatabase db, string mesh ) => db.Extension( _ => new Known() ).GetOrAdd( mesh, _ =>
+	CollisionRole[] Roles( AssetDatabase db, string mesh ) => db.Extension( _ => new Known() ).GetOrAdd( mesh, _ =>
 	{
 		if ( !mesh.EndsWith( "_mesh", StringComparison.OrdinalIgnoreCase ) || !db.Ebx.ContainsKey( StemOf( mesh ) ) ) return null;
 		try
 		{
-			if ( db.GetPartition( StemOf( mesh ) )?.Root is not { Type: "ObjectBlueprint" } root || Deref( root["Object"] ) is not { } entity ) return null;
-			if ( Deref( entity["PhysicsData"] ) is { } physics )
-				return physics.GetArray( "RigidBodies" ).Select( Deref ).Select( b => (CollisionRole)Convert.ToInt32( b?["RigidBodyType"] ?? 0 ) ).ToArray();
-			// Objects of other kinds have what they collide as elsewhere.
-			return entity.Type == "StaticModelEntityData" ? Array.Empty<CollisionRole>() : null;
+			return db.GetPartition( StemOf( mesh ) )?.Root is { Type: "ObjectBlueprint" } root && Deref( root["Object"] ) is { } entity ? RolesOf( entity ) : null;
 		}
 		catch { return null; }
 	} );
 
-	static EbxObject Deref( object value ) => value switch
+	protected static EbxObject Deref( object value ) => value switch
 	{
 		EbxObject o => o,
 		EbxPointer { Internal: { } i } => i,
 		_ => null,
 	};
 
-	sealed class Walk( HavokImage image, byte[] data )
+	private protected class Walk( HavokImage image, byte[] data )
 	{
+		protected HavokImage Image => image;
+
 		readonly uint[] _materials = Enumerable.Range( 0, BitConverter.ToInt32( data, MaterialsAt ) )
 			.Select( i => BitConverter.ToUInt32( data, BitConverter.ToInt32( data, MaterialsAt + 4 ) + i * sizeof( uint ) ) ).ToArray();
 		List<CollisionShape> _shapes;
@@ -97,9 +99,10 @@ public sealed class CollisionReader : ICollisionReader
 			return part >= 0 && part < count && data[at + part] < _materials.Length ? _materials[data[at + part]] : 0;
 		}
 
-		void Visit( int at, Matrix place, int firstPart, int depth )
+		protected virtual void Visit( int at, Matrix place, int firstPart, int depth )
 		{
 			if ( at < 0 || depth > MostNested ) return;
+			int part = firstPart + (int)(image.UInt( at + 12 ) & 0xFFFF);
 			switch ( image.ClassOf( at ) )
 			{
 				case "hkpListShape" or "hkpMoppBvTreeShape":
@@ -126,7 +129,7 @@ public sealed class CollisionReader : ICollisionReader
 				{
 					var half = image.Vector( at + 32 );
 					var corners = Enumerable.Range( 0, 8 ).Select( i => new Vector3( (i & 1) != 0 ? half.x : -half.x, (i & 2) != 0 ? half.y : -half.y, (i & 4) != 0 ? half.z : -half.z ) );
-					Add( CollisionForm.Hull, at, corners, place, image.Float( at + 16 ), firstPart );
+					Add( CollisionForm.Hull, corners, place, image.Float( at + 16 ), part );
 					break;
 				}
 				case "hkpConvexVerticesShape":
@@ -135,7 +138,7 @@ public sealed class CollisionReader : ICollisionReader
 					int blocks = image.List( at + 64 ).At, count = image.Int( at + 76 );
 					var points = Enumerable.Range( 0, count ).Select( i => blocks + i / 4 * 48 + i % 4 * 4 )
 						.Select( p => new Vector3( image.Float( p ), image.Float( p + 16 ), image.Float( p + 32 ) ) );
-					Add( CollisionForm.Hull, at, points, place, image.Float( at + 16 ), firstPart );
+					Add( CollisionForm.Hull, points, place, image.Float( at + 16 ), part );
 					break;
 				}
 				case "hkpCylinderShape":
@@ -145,18 +148,23 @@ public sealed class CollisionReader : ICollisionReader
 					var other = Vector3.Cross( along, side );
 					float radius = image.Float( at + 20 );
 					var rim = Enumerable.Range( 0, CylinderSides ).Select( i => i * MathF.Tau / CylinderSides ).Select( a => (side * MathF.Cos( a ) + other * MathF.Sin( a )) * radius );
-					Add( CollisionForm.Hull, at, rim.SelectMany( r => new[] { from + r, to + r } ), place, image.Float( at + 16 ), firstPart );
+					Add( CollisionForm.Hull, rim.SelectMany( r => new[] { from + r, to + r } ), place, image.Float( at + 16 ), part );
 					break;
 				}
 				case "hkpCapsuleShape":
-					Add( CollisionForm.Capsule, at, new[] { image.Vector( at + 32 ), image.Vector( at + 48 ) }, place, image.Float( at + 16 ), firstPart );
+					Add( CollisionForm.Capsule, new[] { image.Vector( at + 32 ), image.Vector( at + 48 ) }, place, image.Float( at + 16 ), part );
 					break;
 				case "hkpSphereShape":
-					Add( CollisionForm.Capsule, at, new[] { Vector3.Zero }, place, image.Float( at + 16 ), firstPart );
+					Add( CollisionForm.Capsule, new[] { Vector3.Zero }, place, image.Float( at + 16 ), part );
 					break;
 				case "hkpBvCompressedMeshShape":
-					AddMesh( at, place, firstPart );
+				{
+					var (palette, count) = image.List( at + PaletteAt );
+					int runs = image.List( at + Tree + RunsAt ).At;
+					AddMesh( at + Tree, place, image.Float( at + 16 ), firstPart, r => (image.Byte( runs + r * 8 + 4 ), image.Byte( runs + r * 8 + 5 ),
+						image.Byte( runs + r * 8 + 1 ) is var user && user < count ? image.UInt( palette + user * 4 ) : 0) );
 					break;
+				}
 			}
 		}
 
@@ -165,9 +173,8 @@ public sealed class CollisionReader : ICollisionReader
 			* Matrix.CreateRotation( new Rotation( image.Float( at + 16 ), image.Float( at + 20 ), image.Float( at + 24 ), image.Float( at + 28 ) ) )
 			* Matrix.CreateTranslation( image.Vector( at ) );
 
-		void Add( CollisionForm form, int at, IEnumerable<Vector3> points, Matrix place, float radius, int firstPart )
+		protected void Add( CollisionForm form, IEnumerable<Vector3> points, Matrix place, float radius, int part )
 		{
-			int part = firstPart + (int)(image.UInt( at + 12 ) & 0xFFFF);
 			if ( form == CollisionForm.Hull )
 			{
 				points = Grown( points.ToArray(), radius );
@@ -198,13 +205,13 @@ public sealed class CollisionReader : ICollisionReader
 		// own or shared among them. A section has its own box, what its vertices are packed by, and which of each of the others it has.
 		const int Tree = 80, PaletteAt = 44;
 
-		void AddMesh( int at, Matrix place, int firstPart )
+		protected const int RunsAt = 120;
+
+		// The runs say how many primitives are of which part and material: the first, how many, and the material's number above the part's.
+		protected void AddMesh( int tree, Matrix place, float radius, int firstPart, Func<int, (int First, int Count, uint User)> runOf )
 		{
-			int tree = at + Tree;
 			var (sections, sectionCount) = image.List( tree + 60 );
-			int primitives = image.List( tree + 72 ).At, sharedIndex = image.List( tree + 84 ).At, own = image.List( tree + 96 ).At, shared = image.List( tree + 108 ).At,
-				runs = image.List( tree + 120 ).At;
-			var (palette, paletteCount) = image.List( at + PaletteAt );
+			int primitives = image.List( tree + 72 ).At, sharedIndex = image.List( tree + 84 ).At, own = image.List( tree + 96 ).At, shared = image.List( tree + 108 ).At;
 			Vector3 low = image.Vector( tree + 16 ), high = image.Vector( tree + 32 );
 			var sharedScale = (high - low) / new Vector3( (1 << 21) - 1, (1 << 21) - 1, (1 << 22) - 1 );
 
@@ -228,10 +235,10 @@ public sealed class CollisionReader : ICollisionReader
 
 				// Which part and material each primitive is of, in runs of them.
 				var users = new uint[primCount];
-				for ( int run = runs + (sectionRuns >> 8) * 8, last = run + (sectionRuns & 0xFF) * 8; run < last; run += 8 )
+				for ( int run = sectionRuns >> 8, last = run + (sectionRuns & 0xFF); run < last; run++ )
 				{
-					int value = image.Byte( run + 1 ), first = image.Byte( run + 4 ), count = image.Byte( run + 5 );
-					if ( value < paletteCount ) users.AsSpan( first, Math.Min( count, primCount - first ) ).Fill( image.UInt( palette + value * 4 ) );
+					var (first, count, user) = runOf( run );
+					users.AsSpan( first, Math.Min( count, primCount - first ) ).Fill( user );
 				}
 
 				for ( int i = 0; i < primCount; i++ )
@@ -248,7 +255,7 @@ public sealed class CollisionReader : ICollisionReader
 				}
 			}
 			foreach ( var (part, mesh) in made )
-				_shapes.Add( new CollisionShape( CollisionForm.Mesh, mesh.Points.ToArray(), mesh.Indices.ToArray(), image.Float( at + 16 ), part, mesh.Materials.ToArray() ) );
+				_shapes.Add( new CollisionShape( CollisionForm.Mesh, mesh.Points.ToArray(), mesh.Indices.ToArray(), radius, part, mesh.Materials.ToArray() ) );
 		}
 
 	}

@@ -18,7 +18,7 @@ static partial class Program
             MeshSet ms; try { ms = db.ReadMeshSet(res); } catch { continue; }
             foreach (var s in ms.Lods[0].Sections)
             {
-                var v = Frostbite.Fb2013.MeshVariationIndex.Of(db).Textures(mesh, s.MaterialId, "levels/", "");
+                var v = Frostbite.Fb2013.MeshVariationIndex.Of(db).Textures(mesh, s.MaterialId);
                 var key = string.Join(",", v.Keys.OrderBy(k => k));
                 keys[key] = keys.GetValueOrDefault(key) + 1;
                 if (filter != null) { Console.WriteLine($"{mesh} [{s.MaterialName}]"); foreach (var (k, t) in v) Console.WriteLine($"     {k,-28} {t}"); }

@@ -47,13 +47,14 @@ public sealed class TerrainScatterer
 	{
 		var terrain = db.GetPartition( terrainName )?.Root;
 		if ( db.Formats.TerrainScatter?.Read( db, terrainName, quality ) is not { } scatter ) return null;
-		if ( terrain?["TerrainLayerCombinationsResource"] is not ulong rid || !db.ResByRid.TryGetValue( rid, out var combinations ) ) return null;
+		if ( db.Formats.TerrainCombinations is not { } combinations || terrain?["TerrainLayerCombinationsResource"] is not ulong rid || !db.ResByRid.TryGetValue( rid, out var res ) ) return null;
 		db.Formats.Materials.LoadShaders( db, levelName );
 
 		var tree = TerrainReader.Tree( db, terrainName, true );
 		var decals = db.Formats.TerrainDecals?.Read( db, terrainName )?.Flat ?? Array.Empty<TerrainDecal>();
+		combinations.Read( db.GetResData( res ), out var growths );
 		var layers = scatter.Meshes.Select( m => m.Layer ).ToHashSet();
-		if ( TerrainGrowth.Read( db, tree, db.GetResData( combinations ), decals, layers ) is not { } growth ) return null;
+		if ( TerrainGrowth.Read( db, tree, growths, decals, layers ) is not { } growth ) return null;
 		return new TerrainScatterer( scatter, growth, new TerrainDrape( patches ?? TerrainReader.Read( db, terrainName ) ), tree.MaskArea );
 	}
 

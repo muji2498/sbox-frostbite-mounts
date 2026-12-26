@@ -11,23 +11,44 @@ namespace FrostbiteMounts;
 /// A Frostbite level as a scene, read for one of its game modes. The level's own scene is read for the game's preferred
 /// mode; each mode is a scene below it (<c>{level}.scene/{mode}.scene</c>), unlisted so the map list shows each level once.
 /// </summary>
-sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = null ) : Sandbox.Mounting.SceneLoader<FrostbiteGameMount>
+sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = null, string timeOfDay = null ) : Sandbox.Mounting.SceneLoader<FrostbiteGameMount>
 {
 	GameConventions Conventions => Host.Database?.Conventions ?? GameConventions.Default;
 
-	/// <summary>The scene that reads a level for a game mode, null for the level's own.</summary>
-	internal static string ScenePath( string mount, string levelName, string gameMode ) =>
-		$"mount://{mount}/{levelName}.scene" + (gameMode is null ? "" : $"/{gameMode}.scene");
+	/// <summary>The scene that reads a level for a game mode and time of day, null for the level's own.</summary>
+	internal static string ScenePath( string mount, string levelName, string gameMode, string timeOfDay = null )
+	{
+		var suffix = (gameMode, timeOfDay) switch
+		{
+			(null, null) => "",
+			(not null, null) => $"/{gameMode}.scene",
+			(null, not null) => $"/~{timeOfDay}.scene",
+			(not null, not null) => $"/{gameMode}~{timeOfDay}.scene",
+		};
+		return $"mount://{mount}/{levelName}.scene{suffix}";
+	}
 
-	// What this build registers its parts under: a level's modes are built apart, and each keeps its own.
-	string LevelKey => gameMode is null ? $"{Host.Ident}:{levelName}" : $"{Host.Ident}:{levelName}|{gameMode}";
+	// What this build registers its parts under: a level's modes and times are built apart, and each keeps its own.
+	string LevelKey => (gameMode, timeOfDay) switch
+	{
+		(null, null) => $"{Host.Ident}:{levelName}",
+		(not null, null) => $"{Host.Ident}:{levelName}|{gameMode}",
+		(null, not null) => $"{Host.Ident}:{levelName}~{timeOfDay}",
+		(not null, not null) => $"{Host.Ident}:{levelName}|{gameMode}~{timeOfDay}",
+	};
 
 	protected override Sandbox.Mounting.ResourceLoader ResolveChild( string name, out Sandbox.Mounting.ResourceType type )
 	{
 		type = Sandbox.Mounting.ResourceType.Scene;
-		if ( gameMode is not null || !name.EndsWith( ".scene", StringComparison.OrdinalIgnoreCase ) || Host.Database is not { } db ) return null;
-		var mode = LevelReader.GameModes( db, levelName ).FirstOrDefault( m => m.Equals( name[..^".scene".Length], StringComparison.OrdinalIgnoreCase ) );
-		return mode is null ? null : new FrostbiteLevelLoader( levelName, mode );
+		if ( gameMode is not null || timeOfDay is not null || !name.EndsWith( ".scene", StringComparison.OrdinalIgnoreCase ) || Host.Database is not { } db ) return null;
+		var stem = name[..^".scene".Length];
+		int tilde = stem.IndexOf( '~' );
+		string modeName = tilde >= 0 ? stem[..tilde] : stem;
+		string timeName = tilde >= 0 ? stem[(tilde + 1)..] : null;
+		var mode = modeName.Length > 0 ? LevelReader.GameModes( db, levelName ).FirstOrDefault( m => m.Equals( modeName, StringComparison.OrdinalIgnoreCase ) ) : null;
+		var time = timeName is { Length: > 0 } ? LevelReader.TimesOfDay( db, levelName ).FirstOrDefault( t => t.Equals( timeName, StringComparison.OrdinalIgnoreCase ) ) : null;
+		if ( (modeName.Length > 0 && mode is null) || (timeName is not null && time is null) || (mode is null && time is null) ) return null;
+		return new FrostbiteLevelLoader( levelName, mode, time );
 	}
 
 	LevelDescription _description;
@@ -76,7 +97,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 	{
 		var timer = new Timings();
 		db.RunOnWorker( () => db.Formats.Materials.LoadShaders( db, levelName ) );
-		var level = LevelReader.Read( db, levelName, gameMode );
+		var level = LevelReader.Read( db, levelName, gameMode, timeOfDay );
 		timer.Mark( "read" );
 		foreach ( var warning in level.Warnings )
 			Log.Warning( $"{Host.Title} {levelName}: {warning}" );
@@ -111,6 +132,15 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			modeMenu.Level = levelName;
 			modeMenu.Modes = level.AvailableGameModes.ToList();
 			modeMenu.Current = level.GameMode;
+		}
+		if ( level.AvailableTimes.Count > 1 )
+		{
+			var timeMenu = root.Components.Create<FrostbiteTimeMenu>();
+			timeMenu.Mount = Host.Ident;
+			timeMenu.Level = levelName;
+			timeMenu.Mode = level.GameMode;
+			timeMenu.Times = level.AvailableTimes.ToList();
+			timeMenu.Current = level.TimeOfDay;
 		}
 		AddMinimap( root, db, level );
 		if ( level.Movie is { } movie )
@@ -157,12 +187,7 @@ sealed partial class FrostbiteLevelLoader( string levelName, string gameMode = n
 			probes.Key = LevelKey;
 			probes.Luminance = level.Environment?.LuminanceToScene ?? 1;
 			FrostbiteBounceProbes.Register( LevelKey, level );
-			if ( environment is { Photometric: true, PanoramicTexture: { } panorama } )
-			{
-				probes.Panorama = Host.LoadTexture( panorama );
-				probes.PanoramaRows = new Vector2( environment.PanoramicUV.z, environment.PanoramicUV.w );
-				probes.PanoramaBrightness = environment.SkyBrightness;
-			}
+			probes.SkyRows = FrostbiteSkyLight.RowsOf( Host, environment )?.ToList();
 		}
 
 		var lightmaps = AddBakedLight( root, level );

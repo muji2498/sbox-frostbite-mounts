@@ -31,8 +31,8 @@ sealed partial class FrostbiteLevelLoader
 
 		if ( environment.PanoramicTexture is not null )
 		{
-			FrostbiteSkyLoader.Known[(Host.Ident, levelName)] = environment;
-			if ( Material.Load( $"mount://{Host.Ident}/{FrostbiteSkyLoader.NameOf( levelName )}.vmat" ) is { } skyMaterial )
+			FrostbiteSkyLoader.Known[(Host.Ident, levelName, timeOfDay)] = environment;
+			if ( Material.Load( $"mount://{Host.Ident}/{FrostbiteSkyLoader.NameOf( levelName, timeOfDay )}.vmat" ) is { } skyMaterial )
 			{
 				// The engine's image based light and the lightmapper take the sky's cube, which a panorama doesn't have.
 				skyMaterial.Set( "g_tSkyTexture", SkyCube( environment, skyLight ) );
@@ -48,6 +48,7 @@ sealed partial class FrostbiteLevelLoader
 			// Frostbite's fog ramps from none at its start to full at its end.
 			fog.Mode = Sandbox.Rendering.FogMode.Distance;
 			fog.DistanceRange = look.FogRange;
+			fog.FalloffExponent = look.FogFalloff;
 			fog.MaxDistance = look.FogRange.y;
 			// The fog's colour as it is (linear): scaling it up to a full colour washes it out.
 			fog.Color = look.FogColor;
@@ -101,7 +102,7 @@ sealed partial class FrostbiteLevelLoader
 
 			if ( environment.ColorGradingTexture is not null )
 			{
-				FrostbiteSkyLoader.Known[(Host.Ident, levelName)] = environment;
+				FrostbiteSkyLoader.Known[(Host.Ident, levelName, null)] = environment;
 				if ( Texture.Load( $"mount://{Host.Ident}/{FrostbiteColorGradeLoader.NameOf( levelName )}.vtex" ) is { IsValid: true } lut )
 				{
 					var lookup = go.AddComponent<ColorGrading>();
@@ -131,7 +132,7 @@ sealed partial class FrostbiteLevelLoader
 	Material DisplayGradeOf( LevelEnvironment environment )
 	{
 		if ( !environment.MapsLightToDisplay ) return null;
-		FrostbiteSkyLoader.Known[(Host.Ident, levelName)] = environment;
+		FrostbiteSkyLoader.Known[(Host.Ident, levelName, null)] = environment;
 		return Material.Load( $"mount://{Host.Ident}/{FrostbiteDisplayGradeLoader.NameOf( levelName )}.vmat" ) is { IsValid: true } material ? material : null;
 	}
 
@@ -166,20 +167,21 @@ sealed partial class FrostbiteLevelLoader
 		FrostbiteSunFlare.Known[flare.Source] = flare.Elements.ToList();
 	}
 
-	internal readonly record struct Look( Color Sun, Color Ambient, Vector2 FogRange, Color FogColor, float FogOpacity, float Exposure, float MinExposure, float MaxExposure )
+	internal readonly record struct Look( Color Sun, Color Ambient, Vector2 FogRange, float FogFalloff, Color FogColor, float FogOpacity, float Exposure, float MinExposure, float MaxExposure )
 	{
 		public static Look Lerp( in Look a, in Look b, float t ) => new(
-			Color.Lerp( a.Sun, b.Sun, t ), Color.Lerp( a.Ambient, b.Ambient, t ), Vector2.Lerp( a.FogRange, b.FogRange, t ), Color.Lerp( a.FogColor, b.FogColor, t ),
+			Color.Lerp( a.Sun, b.Sun, t ), Color.Lerp( a.Ambient, b.Ambient, t ), Vector2.Lerp( a.FogRange, b.FogRange, t ), a.FogFalloff.LerpTo( b.FogFalloff, t ), Color.Lerp( a.FogColor, b.FogColor, t ),
 			a.FogOpacity.LerpTo( b.FogOpacity, t ), a.Exposure.LerpTo( b.Exposure, t ), a.MinExposure.LerpTo( b.MinExposure, t ), a.MaxExposure.LerpTo( b.MaxExposure, t ) );
 	}
 
-	// The level's sky as a small cube: its own light where that's known, else Enlighten's sky box above and below the horizon, else
-	// the outdoor light's sky and ground.
+	// The level's sky as a small cube: what's seen each way or its own light by elevation where they're known, else Enlighten's sky
+	// box above and below the horizon, else the outdoor light's sky and ground.
 	static Texture SkyCube( LevelEnvironment environment, FrostbiteSkyLight skyLight )
 	{
 		var sky = environment.HasSkyBox ? environment.SkyBoxSkyColor : environment.SkyColor * 0.5f;
 		var ground = environment.HasSkyBox ? environment.SkyBoxGroundColor : environment.GroundColor * 0.5f;
-		const int size = 16;
+		var around = skyLight?.Around;
+		int size = around is null ? 16 : 32;
 		var data = new float[size * size * 6 * 4];
 		int at = 0;
 		for ( int face = 0; face < 6; face++ )
@@ -202,7 +204,7 @@ sealed partial class FrostbiteLevelLoader
 					float up = Math.Clamp( direction.Normal.z * 4 + 0.5f, 0, 1 );
 					var above = skyLight is null ? sky : FrostbiteSkyLight.Toward( skyLight.Rows, direction.Normal );
 					var below = skyLight?.Ground ?? ground;
-					var color = below + (above - below) * up;
+					var color = around is null ? below + (above - below) * up : around( direction.Normal );
 					data[at++] = color.x;
 					data[at++] = color.y;
 					data[at++] = color.z;
@@ -221,6 +223,7 @@ sealed partial class FrostbiteLevelLoader
 		var (sunColor, sunIntensity) = Hdr( environment.SunColor );
 
 		var fogRange = new Vector2( environment.FogStart, environment.FogEnd ) * FrostbiteModelLoader.Scale;
+		var (fogFalloff, fogOpacity) = FogRamp( environment );
 		if ( skyLight is not null )
 		{
 			// Physical units say how bright the sun is against the sky, and what the camera's exposure makes of both.
@@ -230,8 +233,9 @@ sealed partial class FrostbiteLevelLoader
 				sunColor * sunIntensity,
 				new Color( both.x, both.y, both.z ),
 				fogRange,
+				fogFalloff,
 				new Color( fog.x, fog.y, fog.z ),
-				environment.FogMaxOpacity,
+				fogOpacity,
 				environment.ExposureCompensation,
 				environment.MinExposure,
 				environment.MaxExposure );
@@ -254,14 +258,24 @@ sealed partial class FrostbiteLevelLoader
 			sunColor * Math.Clamp( sunIntensity, 0.5f, 4f ),
 			new Color( ambient.x, ambient.y, ambient.z ),
 			fogRange,
+			fogFalloff,
 			Linear( environment.FogColor ),
-			environment.FogMaxOpacity,
+			fogOpacity,
 			(environment.MiddleGray > 0 ? MathF.Log2( environment.MiddleGray / 0.18f ) : 0) + bias,
 			environment.MinExposure,
 			MathF.Max( environment.MaxExposure, environment.MinExposure ) );
 	}
 
 	static float Average( Vector3 v ) => (v.x + v.y + v.z) / 3f;
+
+	// The scene's fog thickens by a power of the way through it, so a curve's is the one that meets it half way.
+	static (float Falloff, float Opacity) FogRamp( LevelEnvironment environment )
+	{
+		if ( environment.FogCurve is not { } c ) return (1, environment.FogMaxOpacity);
+		float full = Math.Clamp( c.x + c.y + c.z + c.w, 0, 1 ), half = c.x / 8 + c.y / 4 + c.z / 2 + c.w;
+		if ( full <= 0 ) return (1, 0);
+		return (Math.Clamp( MathF.Log2( full / MathF.Max( half, 1e-3f ) ), 0.25f, 8 ), full * environment.FogMaxOpacity);
+	}
 
 	// An HDR colour as a colour (brightest channel 1) and that channel's value.
 	static Color Linear( Vector3 c ) => new( Math.Clamp( c.x, 0f, 1f ), Math.Clamp( c.y, 0f, 1f ), Math.Clamp( c.z, 0f, 1f ) );

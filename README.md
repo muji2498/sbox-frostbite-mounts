@@ -10,8 +10,8 @@ sounds and more into s&box resources at runtime. No game assets are exported or 
 
 ## Getting started
 
-1. Install Battlefield 4 or STAR WARS Battlefront II (2017) through Steam. Each game is optional: a mount only turns on
-   for a game that's installed.
+1. Install Battlefield 4, STAR WARS Battlefront II (2017) or Plants vs. Zombies Garden Warfare 2 through Steam. Each game
+   is optional: a mount only turns on for a game that's installed.
 2. Open `Frostbite/frostbite.sbproj` in the s&box editor. Its parent package is `facepunch.sandbox`, which the weapons,
    NPCs and menus build on.
 3. Mount the game. Its maps show in the map picker, and its weapons, props and NPCs in the spawn menu.
@@ -34,27 +34,32 @@ for the host and admins. `frostbite_hud 0` turns off the games' own HUD and mini
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [STAR WARS Battlefront II](https://store.steampowered.com/app/1237950) | `swbf2` | ⚠️ | ❌ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | ⚠️ |
 | [Battlefield 4](https://store.steampowered.com/app/1238860) | `bf4` | ⚠️ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | ⚠️ |
+| [Plants vs. Zombies Garden Warfare 2](https://store.steampowered.com/app/1922560) | `pvzgw2` | ⚠️ | ❌ | ❌ | ✅ | ⚠️ | ❌ | ⚠️ | ⚠️ |
 
 - **swbf2** - 15k models, 17k textures, 40 maps, 12k lines of speech, and 79 blasters as Sandbox weapons with the game's
   first person animation, sounds, HUD, soldier movement and combat roll. Materials come from the game's shader blocks.
 - **bf4** - base game, the expansions (`Update/Xpack*`) and the patch: 41 maps, 3.4k lines of speech, each army's kits as
   NPCs, and 128 Sandbox weapons - 112 guns, 12 launchers, the M67 and V40 grenades, C4 and claymores (stats from the
   game: fire rate and modes, magazine, reload and deploy times, damage, the launchers' rounds).
+- **pvzgw2** - 12k models, 29k textures, 6.8k sounds, 1.1k lines of speech and 21 maps: the Backyard Battleground, and
+  those of Garden Ops, Turf Takeover and Herbal Assault. A character comes as the parts the game puts it together from,
+  its body, head, arms and hats each a model of its own.
 
 ## Features
 
 ### Maps
 
 **Battlefield 4** has its 11 multiplayer and 7 campaign levels, and the expansions' 23. **Battlefront II** has its
-multiplayer maps, space battles and the seasons' maps. A level opens in its preferred game mode, with its other modes listed
-below it.
+multiplayer maps, space battles and the seasons' maps. **Garden Warfare 2** has the Backyard Battleground and two more
+hubs, and the maps of its modes, by day. A level opens in its preferred game mode, with its other modes listed below it.
 
 - **Materials** - the game's own pixel shaders, translated and compiled for s&box
 - **Lighting** - the level's sun, sky, fog, exposure, colour grading and lamps, interiors with their own, and indirect light
-  that needs no bake: BF4's own lightmaps, light probes and reflections
-- **Ground** - BF4's terrain with all its layers, the roads, markings, tracks and rivers over it, and the grass, plants and
-  stones scattered on it. Steps and impacts sound like what it's made of
-- **Collision** - BF4's objects collide as the game's own shapes, each made of its own material
+  that needs no bake: BF4's and Garden Warfare 2's own lightmaps and light probes, and BF4's reflections
+- **Ground** - BF4's and Garden Warfare 2's terrain with all its layers, the roads, markings, tracks and rivers over it,
+  and the grass, plants and stones scattered on it. BF4's steps and impacts sound like what it's made of
+- **Collision** - BF4's and Garden Warfare 2's objects collide as the games' own shapes, each of BF4's made of its own
+  material
 - **Effects** - water, particles, ambient sound by area, wind, sun flares and the movies on screens
 - **Destruction** - props break into their parts, glass shatters, barrels burn and explode, BF4's buildings come apart wall
   by wall, and its levolution can be set off and reset
@@ -107,12 +112,13 @@ each take is below it by number (`{line}.vsnd/1.vsnd`, `{line}.vsnd/2.vsnd` and 
 ## Known limitations
 
 - **Maps** - the baked lighting of Battlefront II's maps isn't read, and vehicles can't be driven.
-  Battlefront II's terrain isn't blended by its layer masks, and its campaign isn't loaded.
-- **NPCs** - Battlefield 4 only.
+  Battlefront II's terrain isn't blended by its layer masks, and its campaign isn't loaded. Garden Warfare 2's water isn't
+  drawn, and what its hubs show for one mission or another is all there at once.
+- **NPCs** - Battlefield 4 only. Garden Warfare 2's characters aren't put together from their parts.
 - **Materials** - ones whose textures the game's data doesn't give are matched by name, and can pick the wrong texture.
 - **Anims** - of the games' third person body animation only Battlefront II's combat rolls are used.
-- **Weapons** - guns only have the optics they come with, and aiming doesn't slow the player. Guided missiles fly straight,
-  the XM25 has no airburst, and the M320 only fires HE.
+- **Weapons** - Garden Warfare 2 has none to hold, only their models. Guns only have the optics they come with, and
+  aiming doesn't slow the player. Guided missiles fly straight, the XM25 has no airburst, and the M320 only fires HE.
 - **Sounds** - speech is in English only, without its subtitles, and the NPCs don't say theirs. Guns have no distance or
   indoor variants.
 
@@ -135,8 +141,8 @@ docs/                          how the formats, maps and weapons work
 ## Adding a Frostbite game
 
 1. Pick its generation's formats: games with a `layout.toc` manifest and install-chunk catalogs (SWBF2, BFV, Squadrons)
-   start from `Fb2017Formats.Default`; games with `Win32/*.toc` + `*.sb` superbundles (BF4, BF Hardline, PvZ GW) from
-   `Fb2013Formats.Default`.
+   start from `Fb2017Formats.Default`; games with `Win32/*.toc` + `*.sb` superbundles from `Fb2013Formats.Default` (BF4, BF
+   Hardline, PvZ GW) or, with the later physically based materials, from `Fb2014Formats.Default` (PvZ GW2).
 2. Where one of its formats differs, write a reader for it in its generation's folder (derive from `MeshSetReader` /
    `TextureReader` and override the part that changed) and swap it in: `Fb2013Formats.Default with { Texture = ... }`.
    Keep game and version checks out of the shared code.
@@ -163,7 +169,8 @@ dotnet run -c Release -- --game bf4 levellist          # every level with its na
 It targets .NET 11. [docs/file-formats.md](docs/file-formats.md#frostbiteexplorer-commands) describes more commands, and
 `Tests.cs` lists them all.
 
-`--game` is `swbf2` (default) or `bf4`. Set `SWBF2_PATH` / `BF4_PATH` if a game isn't in the default Steam folder.
+`--game` is `swbf2` (default), `bf4` or `pvzgw2`. Set `SWBF2_PATH` / `BF4_PATH` / `PVZGW2_PATH` if a game isn't in the
+default Steam folder.
 
 ## Credits
 

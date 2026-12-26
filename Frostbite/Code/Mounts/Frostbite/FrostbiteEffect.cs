@@ -321,6 +321,7 @@ public sealed class FrostbiteEffect : Component
 			(particles.FrameMin, particles.FrameMax) = (info.FrameMin, Math.Max( info.FrameMin, info.FrameMax ));
 			(particles.LevelMin, particles.LevelMax, particles.LevelScale) = (info.AlphaLevelMin, info.AlphaLevelMax, info.AlphaLevelScale);
 			particles.Emissive = info.Emissive;
+			particles.Additive = info.Emissive && sheet.OpaqueAlpha;
 			particles.Enabled = true;
 			return go;
 		}
@@ -401,7 +402,7 @@ public sealed class FrostbiteEffect : Component
 		return result;
 	}
 
-	internal sealed record SheetTexture( Texture Texture, int Across, int Down, float Span );
+	internal sealed record SheetTexture( Texture Texture, int Across, int Down, float Span, bool OpaqueAlpha = false );
 
 	// A whole sheet as one texture with straight alpha, for FrostbiteParticles to cut frames from; a texture that isn't a
 	// sheet is one frame.
@@ -418,16 +419,19 @@ public sealed class FrostbiteEffect : Component
 				var (across, down, halves) = Grids.GetOrAdd( (mount.Ident, atlas), _ => GridOf( db, atlas, atlasTexture ) );
 				if ( atlasTexture.Decode( db.GetChunkData( atlasTexture.ChunkId ), across, down, 128, halves ) is not { } sheet ) return null;
 				var rgba = sheet.Rgba;
+				bool opaqueAlpha = true;
 				for ( int i = 0; i < rgba.Length; i += 4 )
 				{
 					// Two-half sheets hold light from each side in their colour channels, not colour: the emitter colours them.
 					if ( halves == 2 ) rgba[i] = rgba[i + 1] = rgba[i + 2] = (byte)((rgba[i] + rgba[i + 1] + rgba[i + 2]) / 3);
 					// Block compression leaves the clear parts a few 255ths from clear: Frostbite clips that (CullThreshold).
-					rgba[i + 3] = (byte)(Math.Max( 0, rgba[i + 3] - AlphaFloor ) * 255 / (255 - AlphaFloor));
+					byte a = (byte)(Math.Max( 0, rgba[i + 3] - AlphaFloor ) * 255 / (255 - AlphaFloor));
+					rgba[i + 3] = a;
+					if ( a < 250 ) opaqueAlpha = false;
 				}
 				int height = rgba.Length / 4 / sheet.Width;
 				var texture = Texture.Create( sheet.Width, height ).WithName( atlas ).WithData( rgba ).WithMips().Finish();
-				return new SheetTexture( texture, across, down, (float)(sheet.FrameWidth * across) / sheet.Width );
+				return new SheetTexture( texture, across, down, (float)(sheet.FrameWidth * across) / sheet.Width, opaqueAlpha );
 			}
 			catch ( Exception e )
 			{

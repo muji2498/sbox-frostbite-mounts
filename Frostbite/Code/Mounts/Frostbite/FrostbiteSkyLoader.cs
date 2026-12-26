@@ -7,14 +7,23 @@ namespace FrostbiteMounts;
 /// <summary>
 /// A level's sky as a material.
 /// </summary>
-sealed class FrostbiteSkyLoader( string levelName ) : ResourceLoader<FrostbiteGameMount>
+sealed class FrostbiteSkyLoader( string levelName, string timeOfDay = null ) : ResourceLoader<FrostbiteGameMount>
 {
-	public static string NameOf( string levelName ) => levelName + "_sky";
+	public static string NameOf( string levelName, string timeOfDay = null ) =>
+		timeOfDay is null ? levelName + "_sky" : $"{levelName}_sky.vmat/{timeOfDay}";
 
 	// Each level's environment as its scene read it, to save reading the level twice.
-	internal static readonly ConcurrentDictionary<(string Mount, string Level), LevelEnvironment> Known = new();
+	internal static readonly ConcurrentDictionary<(string Mount, string Level, string Time), LevelEnvironment> Known = new();
 
 	const string Shader = "shaders/frostbite/frostbite_sky.shader";
+
+	protected override Sandbox.Mounting.ResourceLoader ResolveChild( string name, out Sandbox.Mounting.ResourceType type )
+	{
+		type = Sandbox.Mounting.ResourceType.Material;
+		if ( timeOfDay is not null || !name.EndsWith( ".vmat", StringComparison.OrdinalIgnoreCase ) ) return null;
+		var time = name[..^".vmat".Length];
+		return time.Length > 0 ? new FrostbiteSkyLoader( levelName, time ) : null;
+	}
 
 	protected override object Load()
 	{
@@ -23,8 +32,8 @@ sealed class FrostbiteSkyLoader( string levelName ) : ResourceLoader<FrostbiteGa
 
 		try
 		{
-			if ( !Known.TryGetValue( (Host.Ident, levelName), out var environment ) )
-				Known[(Host.Ident, levelName)] = environment = LevelReader.Read( db, levelName ).Environment;
+			if ( !Known.TryGetValue( (Host.Ident, levelName, timeOfDay), out var environment ) )
+				Known[(Host.Ident, levelName, timeOfDay)] = environment = LevelReader.Read( db, levelName, timeOfDay: timeOfDay ).Environment;
 			return Build( Host, environment, Path );
 		}
 		catch ( Exception e )

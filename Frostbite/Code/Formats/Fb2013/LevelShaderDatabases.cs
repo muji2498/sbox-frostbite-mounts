@@ -8,7 +8,7 @@ using Frostbite.Ebx;
 namespace Frostbite.Fb2013;
 
 /// <summary>
-/// A level's compiled shader databases.
+/// A level's compiled shader databases, and those that draw what comes with no level.
 /// </summary>
 public sealed class LevelShaderDatabases
 {
@@ -54,7 +54,7 @@ public sealed class LevelShaderDatabases
 	public Dictionary<string, Vector4> GraphVectors( string meshName, int materialId, uint variation = 0 )
 	{
 		var result = new Dictionary<string, Vector4>( StringComparer.OrdinalIgnoreCase );
-		if ( GraphName( meshName, materialId, variation ) is not { } graph ) return result;
+		if ( GraphOf( meshName, materialId, variation ) is not ({ } graph, var presets) ) return result;
 		uint hash = ShaderDatabase.Hash( graph );
 		lock ( _lock )
 		{
@@ -65,6 +65,7 @@ public sealed class LevelShaderDatabases
 					break;
 				}
 		}
+		foreach ( var preset in presets ) MeshVariationIndex.ParameterVectors( preset, result );
 		return result;
 	}
 
@@ -159,7 +160,7 @@ public sealed class LevelShaderDatabases
 		lock ( _lock )
 		{
 			foreach ( var database in _databases.Values )
-				if ( (near ? database.Passes : database.Grounds).TryGetValue( hash, out var pass ) ) return pass;
+				if ( (near ? database.Passes : database.Grounds).TryGetValue( hash, out var pass ) ) return near ? pass.ReadBy( database.Surface ) : pass;
 		}
 		return null;
 	}
@@ -177,13 +178,49 @@ public sealed class LevelShaderDatabases
 
 	public bool LoadLevelOf( string meshName ) => LevelOf( meshName ) is { } level && LoadLevel( level );
 
-	internal string GraphName( string meshName, int materialId, uint variation = 0 )
+	internal string GraphName( string meshName, int materialId, uint variation = 0 ) => GraphOf( meshName, materialId, variation ).Name;
+
+	// The shader graph a mesh's material is drawn with, and the presets it's named through, each over those before it.
+	(string Name, List<EbxObject> Presets) GraphOf( string meshName, int materialId, uint variation )
 	{
 		LoadLevelOf( meshName );
 
-		var material = MeshVariationIndex.DrawnMaterial( _db, meshName, materialId, variation );
-		if ( material?["Shader"] is not EbxObject shader || shader["Shader"] is not EbxPointer { External: { } external } ) return null;
-		return _db.ResolveFileGuid( external.FileGuid, "" );
+		var graph = ShaderName( meshName, materialId, variation );
+		var presets = new List<EbxObject>();
+		if ( graph is null || _db.Conventions.SharedShaderBundles.Length == 0 ) return (graph, presets);
+
+		while ( !Knows( graph ) && PresetOf( graph ) is { } preset && ShaderOf( preset ) is { } shader )
+		{
+			presets.Insert( 0, preset );
+			graph = shader;
+		}
+		LoadBundleOf( meshName, graph );
+		return (graph, presets);
+	}
+
+	// What a mesh's material names as its shader: a graph, or a preset, which is another shader with parameters of its own.
+	internal string ShaderName( string meshName, int materialId, uint variation = 0 ) =>
+		ShaderOf( MeshVariationIndex.DrawnMaterial( _db, meshName, materialId, variation )?["Shader"] as EbxObject );
+
+	readonly ConcurrentDictionary<string, EbxObject> _presets = new( StringComparer.OrdinalIgnoreCase );
+
+	EbxObject PresetOf( string shader ) => _presets.GetOrAdd( shader, name => _db.GetPartition( name )?.Root is { Type: "SurfaceShaderPreset" } root ? root["ShaderPreset"] as EbxObject : null );
+
+	string ShaderOf( EbxObject shader ) => shader?["Shader"] is EbxPointer { External: { } external } ? _db.ResolveFileGuid( external.FileGuid, "" ) : null;
+
+	bool Knows( string graph )
+	{
+		uint hash = ShaderDatabase.Hash( graph );
+		lock ( _lock ) return _databases.Values.Any( d => d.Kinds.ContainsKey( hash ) );
+	}
+
+	// Reads the shaders that come with a mesh's bundle, for a graph none of those read have: its level's, or its own and
+	// then the shared ones until one has it.
+	void LoadBundleOf( string meshName, string graph )
+	{
+		if ( Knows( graph ) || _db.BundleOf( meshName ) is not { } bundle || LoadLevelOf( bundle ) ) return;
+		foreach ( var shared in _db.Conventions.SharedShaderBundles.Prepend( bundle ) )
+			if ( LoadLevel( shared ) && Knows( graph ) ) return;
 	}
 
 	public List<string> ShaderTextures( string shaderName, bool withShared = false ) => Find( shaderName, withShared );

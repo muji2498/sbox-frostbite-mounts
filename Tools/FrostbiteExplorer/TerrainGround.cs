@@ -111,7 +111,7 @@ static partial class Program
         {
             double sum = 0;
             int count = 0, same = 0, shaders = 0;
-            foreach (var set in TerrainLayers.Combinations(db.GetResData(res)).Where(c => c.Near == near && !Hides(c)).OrderBy(c => c.Shader.Length * 7919 % 101).Take(Shaders))
+            foreach (var set in db.Formats.TerrainCombinations.Read(db.GetResData(res), out _).Where(c => c.Near == near && !Hides(c)).OrderBy(c => c.Shader.Length * 7919 % 101).Take(Shaders))
             {
                 if (set.Masks.Any(l => !painted.Contains(l)) || db.Formats.Materials.TerrainPass(db, set.Shader, near) is not { } pass || TerrainLayerPass.Read(pass, set.Layers, set.Masks, out _) is not { } whole) continue;
                 shaders++;

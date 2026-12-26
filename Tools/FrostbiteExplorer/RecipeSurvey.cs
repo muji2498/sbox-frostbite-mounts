@@ -98,8 +98,9 @@ static partial class Program
         return "unnamed texture: " + string.Join(" + ", kinds);
     }
 
-    /// <summary>translate {level} [mesh filter] - each level mesh section's shader translated into a program, checked
-    /// against the original bytecode run on the CPU at random inputs and texels; HLSL=1 prints each as HLSL.</summary>
+    /// <summary>translate {level or mesh prefix,...} [mesh filter] - the shader of each section of a level's meshes, or of
+    /// those whose names start with a prefix and no level loaded, translated into a program, checked against the original
+    /// bytecode run on the CPU at random inputs and texels; HLSL=1 prints each as HLSL.</summary>
     static void RunTranslate(AssetDatabase db, string level, string filter)
     {
         var sdb = LevelShaderDatabases.Of(db);
@@ -120,15 +121,17 @@ static partial class Program
         if (filter != null) GBufferProgram.Trace = Console.WriteLine;
         var names = new Dictionary<uint, string>();
         foreach (var n in db.Ebx.Keys) names.TryAdd(ShaderDatabase.Hash(n), n);
-        var lr = LevelReader.Read(db, level);
-        int sections = 0, translated = 0, mismatched = 0, glows = 0, glowing = 0;
+        var meshes = LevelReader.AllLevels(db).Contains(level, StringComparer.OrdinalIgnoreCase) ? LevelReader.Read(db, level).Meshes.Select(m => m.Mesh)
+            : db.Res.Values.Where(r => r.ResType == MeshSet.ResType && level.Split(',').Any(prefix => r.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).Select(r => r.Name);
+        int textured = 0, passes = 0;
+        int sections = 0, translated = 0, mismatched = 0, glows = 0, glowing = 0, occluded = 0, lit = 0;
         var reasons = new Dictionary<string, int>();
         var seen = new HashSet<(uint, string)>();
         var distinct = new Dictionary<string, int>();
         var examples = new Dictionary<string, string>();
         int decalsTranslated = 0;
         var exact = new HashSet<string>();
-        foreach (var mesh in lr.Meshes.Select(m => m.Mesh).Distinct().OrderBy(m => m))
+        foreach (var mesh in meshes.Distinct().OrderBy(m => m))
         {
             if (filter != null && !mesh.Contains(filter)) continue;
             if (!db.Res.TryGetValue(mesh, out var res)) continue;
@@ -136,6 +139,8 @@ static partial class Program
             foreach (var s in ms.Lods[0].Sections.DistinctBy(s => s.MaterialId))
             {
                 sections++;
+                var own = MeshVariationIndex.Of(db).Textures(mesh, s.MaterialId);
+                if (own.Count > 0) textured++;
                 var found = sdb.GraphPass(mesh, s.MaterialId) ?? sdb.GraphDecal(mesh, s.MaterialId);
                 if (found is null)
                 {
@@ -147,11 +152,11 @@ static partial class Program
                     examples.TryAdd(why0, $"{mesh} [{s.MaterialName}] {kinds?.Graph}");
                     continue;
                 }
+                passes++;
                 var vectors = MeshVariationIndex.MaterialVectors(db, mesh, s.MaterialId);
                 var label = $"{mesh} [{s.MaterialName}] {names.GetValueOrDefault(found.Value.Graph) ?? found.Value.Graph.ToString("X8")}";
                 GBufferProgram p;
                 string why;
-                var own = MeshVariationIndex.Of(db).Textures(mesh, s.MaterialId, "levels/", "");
                 try { p = GBufferProgram.Translate(found.Value.Pass, Info, vectors, k => own.GetValueOrDefault(k), out why); }
                 catch (Exception e) { p = null; why = "threw " + e.Message; }
                 if (p is null)
@@ -172,6 +177,8 @@ static partial class Program
                 }
                 if (decalPass) decalsTranslated++;
                 translated++;
+                if (p.Occlusion >= 0) occluded++;
+                if (p.Emission[0] >= 0) lit++;
                 if (Environment.GetEnvironmentVariable("HLSL") == "1") Console.WriteLine(p.Function("Program", false));
                 var shape = string.Join(",", p.Program.Code.Select((v, i) => i % 4 == 1 && ((int)p.Program.Code[i - 1] % 32) == 0 ? "c" : v.ToString()));
                 distinct[shape] = p.Program.Count;
@@ -189,7 +196,8 @@ static partial class Program
             }
         }
         Console.WriteLine($"{translated}/{sections} sections translated, {mismatched} differ from their shader; {exact.Count} distinct programs, {distinct.Count} without their constants ({distinct.Values.Sum()} instructions, longest {distinct.Values.DefaultIfEmpty().Max()})");
-        Console.WriteLine($"  ({decalsTranslated} of them decals; {glowing} of {glows} glows)");
+        Console.WriteLine($"  ({textured} sections' textures are named, {passes} have a pass)");
+        Console.WriteLine($"  ({decalsTranslated} of them decals; {glowing} of {glows} glows; {occluded} give occlusion, {lit} their own light)");
         foreach (var (why, n) in reasons.OrderByDescending(x => x.Value)) Console.WriteLine($"  {n,4} {why}\n         e.g. {examples.GetValueOrDefault(why)}");
     }
 
@@ -217,7 +225,10 @@ static partial class Program
             foreach (var ((r, c), at) in p.Inputs) inputs[r][c] = reg[at];
             float time = reg[Frostbite.Dxbc.ScalarProgram.Time];
             var cam = new[] { reg[20], reg[21], reg[22] };
-            float Texel(int register, float u, float v, float layer, int ch) => pass.Alone && !pass.Textures.ContainsKey(register) ? u == 0 && v == 0 && ch == 0 ? 1e6f : 0 : (float)((Math.Sin(u * 12.9898 + v * 78.233 + layer * 37.719 + register * 3.1 + ch * 1.7) * 43758.5453) % 1 + 1) % 1;
+            // The cube a face is looked up in holds its number, as a byte.
+            var faces = shader.Variables.Any(v => v.Name == Sm4Expressions.OlderFacesName) ? shader.Cubes : new HashSet<int>();
+            float Texel(int register, float u, float v, float layer, int ch) => faces.Contains(register) ? MathF.Floor(Noise(register, u, v, layer, ch) * 6) / 255 : pass.Alone && !pass.Textures.ContainsKey(register) ? u == 0 && v == 0 && ch == 0 ? 1e6f : 0 : Noise(register, u, v, layer, ch);
+            static float Noise(int register, float u, float v, float layer, int ch) => (float)((Math.Sin(u * 12.9898 + v * 78.233 + layer * 37.719 + register * 3.1 + ch * 1.7) * 43758.5453) % 1 + 1) % 1;
             // The expressions against the program.
             var values = p.Expressions.Evaluate((r, c) => r == -1 ? cam[c] : r == -2 ? time : p.Inputs.TryGetValue((r, c), out var at) ? reg[at] : 1, Texel);
             var run = p.Program.Run(i => reg[i], (slot, u, v, layer) => Enumerable.Range(0, 4).Select(ch => Texel(slot, u, v, layer, ch)).ToArray());
@@ -235,7 +246,7 @@ static partial class Program
             {
                 if (v.Slot < 0) continue;
                 var name = v.Name.StartsWith("external_") ? v.Name[9..] : v.Name;
-                float[] value = v.Name == "cameraPos" ? cam : v.Name == "time" ? new[] { time } : name.Contains("Levolution", StringComparison.OrdinalIgnoreCase) ? null
+                float[] value = v.Name == "cameraPos" ? cam : v.Name == "time" ? new[] { time, time, time, time } : name.Contains("Levolution", StringComparison.OrdinalIgnoreCase) ? null
                     : vectors?.TryGetValue(name, out var o) == true || pass.Vectors.TryGetValue(name, out o) ? new[] { o.x, o.y, o.z, o.w } : v.Default;
                 if (value is null) continue;
                 for (int k = 0; k < Math.Min(value.Length, v.Size / 4); k++) cpu.Constants[v.Slot][v.Offset / 4 + k] = value[k];
@@ -243,8 +254,8 @@ static partial class Program
             // The sun and the turns onto a cube's faces, which the engine binds.
             var engine = Enumerable.Range(0, 24).Select(_ => (float)rng.NextDouble()).ToArray();
             foreach (var v in shader.Variables)
-                if (v.Name is Sm4Expressions.SunName or Sm4Expressions.SunColorName) Array.Copy(engine, v.Name == Sm4Expressions.SunName ? 0 : 3, cpu.Constants[v.Slot], v.Offset / 4, 3);
-                else if (v.Name == Sm4Expressions.FacesName) for (int face = 0; face < 6; face++) Array.Copy(engine, 6, cpu.Constants[v.Slot], v.Offset / 4 + face * 12, 12);
+                if (v.Name is Sm4Expressions.SunName or Sm4Expressions.SunColorName or Sm4Expressions.OlderSunName or Sm4Expressions.OlderSunColorName) Array.Copy(engine, v.Name is Sm4Expressions.SunName or Sm4Expressions.OlderSunName ? 0 : 3, cpu.Constants[v.Slot], v.Offset / 4, 3);
+                else if (v.Name is Sm4Expressions.FacesName or Sm4Expressions.OlderFacesName) for (int face = 0; face < 6; face++) Array.Copy(engine, 6, cpu.Constants[v.Slot], v.Offset / 4 + face * 12, 12);
             for (int i = 0; i < 32; i++) Array.Copy(inputs[i], cpu.Inputs[i], 4);
             foreach (var ((r, c), at) in p.Inputs) cpu.Inputs[r][c] = pass.Inputs?.Turned(r, c) == true ? -reg[at] : reg[at];
             for (int i = 0; i < 32; i++) for (int c = 0; c < 4; c++) if (pass.Inputs?.Still(i, c) is { } still) cpu.Inputs[i][c] = still;
@@ -260,6 +271,8 @@ static partial class Program
                 {
                     if (o == 1 && c == 3 && !p.Blended) continue;
                     float a = cpu.Outputs[o][c], b = ev[p.Expressions.Outputs[o][c]];
+                    // One of whole numbers.
+                    if (shader.Outputs.Any(x => x.Register == o && x.Integer) && p.Expressions.WholeOf(p.Expressions.Outputs[o][c]) is { } whole) (a, b) = (BitConverter.SingleToUInt32Bits(a), ev[whole]);
                     if (float.IsFinite(a) && float.IsFinite(b)) worst = Math.Max(worst, Math.Abs(a - b) / Math.Max(1, Math.Abs(a)));
                     if (Environment.GetEnvironmentVariable("CHECK") == "1" && !(Math.Abs(a - b) < 1e-3f)) Console.WriteLine($"   o{o}.{"xyzw"[c]} cpu {a} expr {b}");
                 }

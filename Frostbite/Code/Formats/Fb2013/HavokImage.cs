@@ -6,14 +6,14 @@ using System.Text;
 namespace Frostbite.Fb2013;
 
 /// <summary>
-/// The objects of a physics resource, as Havok 2012 lays them out for a 32 bit machine: where each is and its class, and what their
+/// The objects of a physics resource, as Havok lays them out for a 32 bit machine: where each is and its class, and what their
 /// pointers point at, which is kept apart from them. The same objects for a 64 bit one, after these, aren't read. Places are from
 /// where the objects start.
 /// </summary>
 /// <remarks>Adapted from Rime's HavokPhysicsData.</remarks>
 sealed class HavokImage
 {
-	const int SectionsAt = 64, SectionSize = 48, DataSection = 2;
+	const int DataSection = 2;
 
 	// In a section's header, after its name: where it is, and where in it each list of pointers starts. The objects' own are elsewhere,
 	// each list's place counted from the start of them all.
@@ -30,13 +30,17 @@ sealed class HavokImage
 
 	HavokImage( byte[] data, int start ) => (_data, _start) = (data, start);
 
-	/// <summary>Reads what's after a resource's own header, given its metadata: the lengths of the header, the two images and what's after them.</summary>
-	public static HavokImage Read( byte[] data, byte[] meta )
+	/// <summary>
+	/// Reads what's after a resource's own header, given its metadata: the lengths of the header, the two images and what's after them.
+	/// Havok's versions differ in where an image has its sections' headers and in how long each is: these are 2012's.
+	/// </summary>
+	public static HavokImage Read( byte[] data, byte[] meta, int sectionsAt = 64, int sectionSize = 48 )
 	{
 		if ( data is null || meta is not { Length: >= 16 } ) return null;
-		int at = BitConverter.ToInt32( meta, 0 ), length32 = BitConverter.ToInt32( meta, 4 ), length64 = BitConverter.ToInt32( meta, 8 );
-		if ( length32 <= 0 || at < 0 || (long)at + length32 + length64 > data.Length ) return null;
-		int Header( int section, int field ) => BitConverter.ToInt32( data, at + SectionsAt + section * SectionSize + field );
+		// The header's length can have a flag above it.
+		int at = BitConverter.ToInt32( meta, 0 ) & 0xFFFFFF, length32 = BitConverter.ToInt32( meta, 4 ), length64 = BitConverter.ToInt32( meta, 8 );
+		if ( length32 <= 0 || (long)at + length32 + length64 > data.Length ) return null;
+		int Header( int section, int field ) => BitConverter.ToInt32( data, at + sectionsAt + section * sectionSize + field );
 		int names = at + Header( 0, StartAt ), start = at + Header( DataSection, StartAt );
 		var image = new HavokImage( data, start );
 

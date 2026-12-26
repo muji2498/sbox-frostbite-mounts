@@ -13,26 +13,17 @@ public sealed partial class AssetDatabase
 			() => OfRootType( Ebx.Values.Where( e => e.Name.StartsWith( prefix, StringComparison.OrdinalIgnoreCase ) ), type ) );
 
 	/// <summary>
-	/// Assets of a type in any of <paramref name="folders"/>, wherever those lie: an expansion has its own.
+	/// Assets of any of <paramref name="types"/> in any of <paramref name="folders"/>, wherever those lie: an expansion has its own.
 	/// </summary>
-	public IReadOnlyList<string> FindByRootType( string[] folders, string type ) =>
-		folders.Length == 0 ? Array.Empty<string>() : CachedNames( $"frostbite-type-{type}-in-{string.Join( '-', folders ).Replace( '/', '_' )}", $"{type} in {string.Join( ", ", folders )}", () =>
-		{
-			var inside = Ebx.Values.Where( e => GameConventions.Mentions( e.Name, folders ) ).ToList();
-			(FileSystem as FileSystem.CasFileSystemBase)?.Prefetch( inside.Select( e => e.Data ) );
-			return OfRootType( inside, type );
-		} );
+	public IReadOnlyList<string> FindByRootType( string[] folders, params string[] types ) =>
+		folders.Length == 0 ? Array.Empty<string>() : CachedNames( $"frostbite-type-{string.Join( '-', types )}-in-{string.Join( '-', folders ).Replace( '/', '_' )}", $"{string.Join( " and ", types )} in {string.Join( ", ", folders )}",
+			() => OfRootType( Ebx.Values.Where( e => GameConventions.Mentions( e.Name, folders ) ), types ) );
 
-	List<string> OfRootType( IEnumerable<EbxAssetInfo> assets, string type )
+	List<string> OfRootType( IEnumerable<EbxAssetInfo> assets, params string[] types )
 	{
-		var found = new List<string>();
-		foreach ( var e in assets )
-		{
-			if ( Res.ContainsKey( e.Name ) ) continue;
-			try { if ( new EbxReader( GetEbxData( e ) ).RootType == type ) found.Add( e.Name ); }
-			catch { }
-		}
-		return found;
+		var candidates = assets.Where( e => !Res.ContainsKey( e.Name ) ).ToList();
+		var rootTypes = ReadEach( candidates, e => new EbxReader( GetEbxData( e ) ).RootType );
+		return candidates.Where( e => types.Contains( rootTypes.GetValueOrDefault( e ) ) ).Select( e => e.Name ).ToList();
 	}
 
 	/// <summary>
