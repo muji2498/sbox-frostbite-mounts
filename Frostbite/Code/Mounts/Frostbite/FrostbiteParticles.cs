@@ -25,6 +25,7 @@ public sealed class FrostbiteParticles : Component, Component.ExecuteInEditor
 	internal float[] LevelMax { get; set; }
 	internal float[] LevelScale { get; set; }
 	internal bool Emissive { get; set; }
+	internal bool Additive { get; set; }
 	internal float Feather { get; set; } = 24;
 
 	[StructLayout( LayoutKind.Sequential )]
@@ -50,10 +51,12 @@ public sealed class FrostbiteParticles : Component, Component.ExecuteInEditor
 	protected override void OnEnabled()
 	{
 		_effect = Components.Get<ParticleEffect>();
-		_material = Material.FromShader( "shaders/frostbite/frostbite_particle.shader" ).CreateCopy();
+		_material = Material.FromShader( Additive
+			? "shaders/frostbite/frostbite_particle_additive.shader"
+			: "shaders/frostbite/frostbite_particle.shader" ).CreateCopy();
 		if ( Sheet is not null ) _material.Set( "g_tSheet", Sheet );
 		_material.Set( "g_flFeather", Feather );
-		_material.Set( "g_flEmissive", Emissive ? 1f : 0f );
+		if ( !Additive ) _material.Set( "g_flEmissive", Emissive ? 1f : 0f );
 		_object = new SceneCustomObject( Scene.SceneWorld ) { RenderOverride = Render };
 		_object.Flags.IsTranslucent = true;
 		_object.Flags.IsOpaque = false;
