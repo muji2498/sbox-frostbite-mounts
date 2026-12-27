@@ -366,6 +366,7 @@ sealed partial class FrostbiteModelLoader( string name ) : ResourceLoader<Frostb
 
 			// What only casts shadows (a level's shadow shell over its interiors, say) isn't there to bump into.
 			if ( ShadowShaders.Of( Conventions.ShaderWords, graphs, section.MaterialId ) ) continue;
+			builder.AddTraceMesh( vertices, indices );
 			if ( leaves ) continue;
 
 			// The whole surface, for meshes too big for a hull; a skinned one's as it's bound. A gun's sight glass is left out, a window's isn't.

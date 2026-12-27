@@ -116,6 +116,7 @@ sealed partial class FrostbiteModelLoader
 				mesh.CreateVertexBuffer( count, vertices.AsSpan() );
 				mesh.CreateIndexBuffer( decoded.Indices.Length, decoded.Indices.AsSpan() );
 				builder.AddMesh( mesh );
+				builder.AddTraceMesh( vertices, decoded.Indices );
 				hasMeshes = true;
 
 				int step = Math.Max( 1, count / 128 );

@@ -310,7 +310,7 @@ public sealed class FrostbiteGlass : Component, Component.IDamageable
 		mesh.CreateVertexBuffer( paneVertices.Count, paneVertices.ToArray().AsSpan() );
 		mesh.CreateIndexBuffer( paneIndices.Count, paneIndices.ToArray().AsSpan() );
 		var hull = points.SelectMany( p => new[] { p + normal * 0.5f, p - normal * 0.5f } ).ToList();
-		var model = FrostbiteMaterials.Anchor( Model.Builder.WithName( name ).AddMesh( mesh ).AddCollisionHull( hull ).Create(), material );
+		var model = FrostbiteMaterials.Anchor( Model.Builder.WithName( name ).AddMesh( mesh ).AddTraceMesh( points, paneIndices ).AddCollisionHull( hull ).Create(), material );
 		return new GlassPane( model, material, normal, front.ToArray() );
 	}
 }

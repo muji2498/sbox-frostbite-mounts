@@ -130,6 +130,7 @@ static class FrostbiteTerrain
 			mesh.CreateVertexBuffer( cell.Vertices.Length, cell.Vertices.AsSpan() );
 			mesh.CreateIndexBuffer( cell.Indices.Length, cell.Indices.AsSpan() );
 			builder.AddMesh( mesh );
+			builder.AddTraceMesh( cell.Vertices, cell.Indices );
 			if ( cell.CollisionMaterials is null ) builder.AddCollisionMesh( cell.CollisionPoints, cell.CollisionIndices );
 			else builder.AddCollisionMesh( cell.CollisionPoints, cell.CollisionIndices, surfaces.Of( cell.CollisionMaterials ) );
 		}
