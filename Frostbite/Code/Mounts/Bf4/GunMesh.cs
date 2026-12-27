@@ -114,6 +114,7 @@ static class GunMesh
 			mesh.CreateVertexBuffer( count, vertices.AsSpan() );
 			mesh.CreateIndexBuffer( d.Indices.Length, d.Indices.AsSpan() );
 			builder.AddMesh( mesh );
+			builder.AddTraceMesh( vertices, d.Indices );
 
 			if ( hull is not null )
 				for ( int i = 0, step = Math.Max( 1, count / 256 ); i < count; i += step ) hull.Add( vertices[i].Position );
