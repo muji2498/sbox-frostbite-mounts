@@ -19,6 +19,9 @@ public abstract class FrostbiteGameMount : BaseGameMount
 
 	internal AssetDatabase Database { get; private set; }
 
+	/// <summary>Which reading of the game the mount's resources come from: another each time it mounts, empty until they're all there.</summary>
+	public Guid Reading { get; private set; }
+
 	protected override void Initialize( InitializeContext context )
 	{
 		if ( !context.IsAppInstalled( AppId ) )
@@ -34,6 +37,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		if ( !IsInstalled )
 			return Task.CompletedTask;
 
+		Reading = Guid.Empty;
 		ReleaseGameContent();
 		FrostbiteModelLoader.Release( Ident );
 		LiveResources.Release( Ident );
@@ -90,6 +94,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 		Log.Info( $"{Title}: registered {models} models, {textures} textures{extra} in {watch.ElapsedMilliseconds} ms ({assets} ms for models and textures)" );
 
 		IsMounted = true;
+		Reading = Guid.NewGuid();
 		return Task.CompletedTask;
 	}
 
@@ -169,6 +174,7 @@ public abstract class FrostbiteGameMount : BaseGameMount
 
 	protected override void Shutdown()
 	{
+		Reading = Guid.Empty;
 		ReleaseGameContent();
 		FrostbiteModelLoader.Release( Ident );
 		LiveResources.Release( Ident );
